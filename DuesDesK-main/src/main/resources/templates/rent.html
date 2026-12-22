@@ -89,13 +89,10 @@
                         <button type="button" class="btn btn-fintech-primary d-inline-flex align-items-center gap-1" data-bs-toggle="collapse" data-bs-target="#addResidentDrawer" aria-expanded="false">
                             <i class="bi bi-plus-lg"></i><span>Add Resident</span>
                         </button>
-                        <form th:action="@{/rent/send-bulk}" method="post" class="m-0" id="rentBulkReminderForm"
-                              th:attr="data-recipient-count=${reminderRecipientCount},data-total=${reminderBalanceTotal},data-live=${liveSmsEnabled},data-sms-remaining=${smsRemainingToday}">
-                            <button type="submit" class="btn btn-fintech-outline d-inline-flex align-items-center gap-1" th:disabled="${smsRemainingToday == 0 or reminderRecipientCount == 0}" data-loading-label="Sending…">
-                                <i class="bi bi-send"></i><span>Text All With Balance</span><span class="seg-count" th:text="${reminderRecipientCount}">0</span>
-                            </button>
-                        </form>
-                        <span class="status-pill tabular-nums" th:text="${smsRemainingToday} + ' SMS left today'"></span>
+                        <button type="button" class="btn btn-fintech-outline d-inline-flex align-items-center gap-1" data-text-queue data-residents="balance" th:disabled="${reminderRecipientCount == 0}">
+                            <i class="bi bi-send" aria-hidden="true"></i><span>Text All With Balance</span><span class="seg-count" th:text="${reminderRecipientCount}">0</span>
+                        </button>
+                        <span class="status-pill tabular-nums" th:if="${liveSmsEnabled}" th:text="${smsRemainingToday} + ' auto-sent texts left today'"></span>
                         <!-- Shown only while the table is full screen (.fs-only): copy it for a spreadsheet or save it as a PDF. -->
                         <span class="fs-only" role="group" aria-label="Export this table">
                             <button type="button" class="btn btn-fintech-outline btn-sm d-inline-flex align-items-center gap-1"
@@ -210,12 +207,12 @@
                                 <span class="remind-actions" th:if="${reminderTexts.containsKey(r.id)}" role="group" th:attr="aria-label='Send ' + ${r.name} + ' a reminder'">
                                     <button type="button" class="btn btn-ghost btn-sm" data-reminder-action="email" title="Open in Email"
                                             th:attr="data-reminder-text=${reminderTexts[r.id]},data-email=${r.email},data-subject='Rent reminder for ' + ${r.name},aria-label='Email ' + ${r.name} + ' a reminder'"><i class="bi bi-envelope" aria-hidden="true"></i></button>
-                                    <button type="button" class="btn btn-ghost btn-sm" data-reminder-action="sms" title="Open in Messages"
-                                            th:attr="data-reminder-text=${reminderTexts[r.id]},data-phone=${r.phoneNumber},aria-label='Text ' + ${r.name} + ' a reminder from your Messages app'"><i class="bi bi-chat-dots" aria-hidden="true"></i></button>
+                                    <button type="button" class="btn btn-ghost btn-sm" data-text-queue title="Text"
+                                            th:attr="data-resident-id=${r.id},aria-label='Text ' + ${r.name}"><i class="bi bi-chat-dots" aria-hidden="true"></i></button>
                                     <button type="button" class="btn btn-ghost btn-sm" data-reminder-action="copy" title="Copy reminder"
                                             th:attr="data-reminder-text=${reminderTexts[r.id]},aria-label='Copy the reminder for ' + ${r.name}"><i class="bi bi-clipboard" aria-hidden="true"></i></button>
                                 </span>                            </td>
-                            <td class="text-muted small tabular-nums" th:text="${r.lastTextedDate}"></td>
+                            <td class="text-muted small tabular-nums"><span th:attr="data-texted-for=${r.id}" th:title="${r.lastTextedDate}" th:text="${r.textedLabel}"></span></td>
                             <td class="text-center">
                                 <div class="dropdown table-actions-menu">
                                     <button type="button" class="btn btn-fintech-outline btn-action-sm dropdown-toggle"
@@ -226,10 +223,7 @@
                                                 th:attr="data-bs-target=|#payRent-${r.id}|">Pay</button>
                                         <button type="button" class="dropdown-item" data-bs-toggle="modal"
                                                 th:attr="data-bs-target=|#residentCharges-${r.id}|">Charges</button>
-                                        <form th:action="@{/rent/residents/{id}/text(id=${r.id})}" method="post"
-                                              th:attr="data-send-rent-name=${r.name},data-phone=${r.phoneNumber},data-balance=${r.balanceDue},data-live=${liveSmsEnabled},data-sms-remaining=${smsRemainingToday}">
-                                            <button type="submit" class="dropdown-item" th:disabled="${smsRemainingToday == 0}">Text</button>
-                                        </form>
+                                        <button type="button" class="dropdown-item" data-text-queue th:attr="data-resident-id=${r.id}">Text</button>
                                         <form th:action="@{/rent/residents/{id}/toggle-mute(id=${r.id})}" method="post">
                                             <button type="submit" class="dropdown-item"
                                                     th:text="${r.muteReminders ? 'Unmute' : 'Mute'}"></button>
@@ -430,14 +424,12 @@
                         <div class="col-12 col-xl-6">
                             <h3 class="h6 fw-bold mb-1">House announcement</h3>
                             <p class="small text-muted mb-2">Text everyone who lives here (muted residents are skipped). <code>{name}</code> is replaced with each resident's name.</p>
-                            <form th:action="@{/rent/announce}" method="post" id="houseAnnouncementForm"
-                                  th:attr="data-recipient-count=${unmutedResidentCount},data-live=${liveSmsEnabled},data-sms-remaining=${smsRemainingToday}">
+                            <form th:action="@{/rent/announce}" method="post" id="houseAnnouncementForm">
                                 <label class="visually-hidden" for="houseAnnouncement">Announcement message</label>
                                 <textarea id="houseAnnouncement" name="message" rows="4" maxlength="1600" class="form-control form-control-sm mb-2" placeholder="e.g. Heads up: trash pickup moved to Thursday." required></textarea>
-                                <button type="submit" class="btn btn-fintech-primary w-100" th:disabled="${smsRemainingToday == 0 or unmutedResidentCount == 0}" data-loading-label="Sending…">Send to house</button>
+                                <button type="submit" class="btn btn-fintech-primary w-100" th:disabled="${unmutedResidentCount == 0}">Open text queue</button>
                                 <div class="small text-muted mt-2">
-                                    <span th:text="${unmutedResidentCount} + ' unmuted resident(s) will receive this message'"></span>
-                                    · <span th:text="${smsRemainingToday} + ' SMS left today'"></span>
+                                    <span th:text="${unmutedResidentCount} + ' unmuted resident(s) will be in the queue'"></span>
                                 </div>
                                 <div class="small text-muted" th:if="${unmutedResidentCount == 0}">Add or unmute residents before sending an announcement.</div>
                             </form>
@@ -482,41 +474,14 @@
 </script>
 <script th:replace="~{fragments :: modalScript}"></script>
 <script th:replace="~{fragments :: themeScript}"></script>
+<th:block th:replace="~{text-queue :: drawer}"></th:block>
 <script>
-    const rentBulkReminderForm = document.getElementById('rentBulkReminderForm');
-    if (rentBulkReminderForm) {
-        rentBulkReminderForm.addEventListener('submit', function (event) {
-            const live = rentBulkReminderForm.dataset.live === 'true'
-                ? 'Real SMS will be sent through Twilio.' : 'SMS simulation mode is active.';
-            if (!window.confirm('Send rent reminders to ' + rentBulkReminderForm.dataset.recipientCount +
-                ' unmuted resident(s) with a balance?\n\nCombined balance due: $' +
-                Number(rentBulkReminderForm.dataset.total || 0).toFixed(2) +
-                '\nSMS allowance remaining today: ' + rentBulkReminderForm.dataset.smsRemaining + '\n' + live)) {
-                event.preventDefault();
-            }
-        });
-    }
-    document.querySelectorAll('[data-send-rent-name]').forEach(function (form) {
-        form.addEventListener('submit', function (event) {
-            const live = form.dataset.live === 'true' ? 'Real SMS will be sent through Twilio.' : 'SMS simulation mode is active.';
-            if (!window.confirm('Send a rent reminder to ' + form.dataset.sendRentName + ' (' + form.dataset.phone +
-                ')?\n\nBalance due: $' + Number(form.dataset.balance || 0).toFixed(2) +
-                '\nSMS allowance remaining today: ' + form.dataset.smsRemaining + '\n' + live)) {
-                event.preventDefault();
-            }
-        });
-    });
     const announcementForm = document.getElementById('houseAnnouncementForm');
     if (announcementForm) {
         announcementForm.addEventListener('submit', function (event) {
+            event.preventDefault();
             const message = document.getElementById('houseAnnouncement').value.trim();
-            const delivery = announcementForm.dataset.live === 'true' ? 'Real SMS will be sent through Twilio.' : 'SMS simulation mode is active.';
-            if (!window.confirm('Send this announcement to ' + announcementForm.dataset.recipientCount +
-                ' unmuted resident(s)?\n\nMessage preview: ' + message.slice(0, 180) +
-                (message.length > 180 ? '…' : '') + '\n\nSMS allowance remaining today: ' + announcementForm.dataset.smsRemaining +
-                '\n' + delivery)) {
-                event.preventDefault();
-            }
+            if (message) window.duesDeskTextQueue.open({ residents: 'all', message: message }, event.submitter);
         });
     }
     const rentChargeForm = document.getElementById('rentChargeForm');

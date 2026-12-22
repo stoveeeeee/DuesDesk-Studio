@@ -235,7 +235,7 @@ public class RentController {
     public synchronized String textAllWithBalance(RedirectAttributes redirect) {
         int count = smsService.sendRentRemindersToAllWithBalance();
         redirect.addFlashAttribute("toast", "Sent " + count + " rent reminders. Remaining daily SMS allowance: "
-                + store.getSmsRemainingToday() + ".");
+                + store.getSmsRemainingToday() + "." + smsService.lastSendNote());
         return "redirect:/rent";
     }
 
@@ -247,7 +247,7 @@ public class RentController {
         }
         int count = smsService.broadcastToResidents(message.trim());
         redirect.addFlashAttribute("toast", "Announcement sent to " + count + " residents. Remaining daily SMS allowance: "
-                + store.getSmsRemainingToday() + ".");
+                + store.getSmsRemainingToday() + "." + smsService.lastSendNote());
         return "redirect:/rent#rentCommunications";
     }
 

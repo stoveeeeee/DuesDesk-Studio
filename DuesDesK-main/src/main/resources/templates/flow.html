@@ -22,6 +22,11 @@
         .txn-icon { width:32px; height:32px; flex:0 0 32px; border-radius:10px; display:inline-grid; place-items:center; font-size:.85rem; }
         .txn-icon.in { background:var(--status-success-bg); color:var(--status-success-text); }
         .txn-icon.out { background:var(--status-danger-bg); color:var(--status-danger-text); }
+        .plan-windows { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.75rem; }
+        .plan-windows .sub-card { padding:.75rem .9rem; }
+        .plan-lists { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(22rem,100%),1fr)); gap:1rem 2.5rem; }
+        .plan-window-value { font-size:1.2rem; font-weight:700; letter-spacing:-.02em; color:var(--text-primary); font-variant-numeric:tabular-nums; }
+        a.list-row.plan-line { color:inherit; text-decoration:none; }
         #flowTable tbody td:first-child, #flowTable thead th:first-child { padding-left: .35rem; }
         @media (max-width:575px) { .flow-period-summary { align-items:flex-start; } .flow-field { min-width:0; flex:1 1 9rem; } }
         @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms!important;transition-duration:.01ms!important; } }
@@ -105,6 +110,43 @@
         <div><div class="surface-card kpi-card h-100"><div class="kpi-label"><span>Total outflow</span><span class="kpi-icon tone-rose" aria-hidden="true"><i class="bi bi-arrow-up-right"></i></span></div><div class="kpi-value text-danger tabular-nums" th:text="'$' + ${#numbers.formatDecimal(totalOutflow, 1, 'COMMA', 2, 'POINT')}"></div><div class="kpi-sub" th:text="${period.label}"></div></div></div>
         <div><div class="surface-card kpi-card h-100"><div class="kpi-label"><span>Net</span><span class="kpi-icon" aria-hidden="true"><i class="bi bi-activity"></i></span></div><div class="kpi-value tabular-nums" th:classappend="${net >= 0} ? 'text-success' : 'text-danger'" th:text="(${net < 0} ? '-' : '') + '$' + ${#numbers.formatDecimal(net < 0 ? -net : net, 1, 'COMMA', 2, 'POINT')}"></div><div class="kpi-foot"><span class="kpi-sub mt-0" th:text="${period.label}"></span><span class="delta-pill" th:classappend="${net >= 0} ? 'up' : 'down'" th:text="${#lists.size(rows)} + (${#lists.size(rows)} == 1 ? ' transaction' : ' transactions')"></span></div></div></div>
     </div>
+    <!-- Income still to come from payment plans, read live from each member's plan. Not part of the totals above. -->
+    <section th:if="${planProjection != null and !planProjection.empty}" class="surface-card mb-4" id="planProjection" aria-labelledby="planProjectionTitle">
+        <div class="card-head">
+            <div>
+                <h3 id="planProjectionTitle" class="section-title">Expected from payment plans</h3>
+                <p class="section-subtitle" th:text="'Installments still to be collected from ' + ${planProjection.activePlans} + (${planProjection.activePlans} == 1 ? ' active plan' : ' active plans') + '. Not counted in the totals above until paid.'"></p>
+            </div>
+            <a href="/calendar" class="btn btn-fintech-outline btn-sm"><i class="bi bi-calendar3" aria-hidden="true"></i><span>Calendar</span></a>
+        </div>
+        <div class="card-body-pad">
+            <div class="plan-windows">
+                <div class="sub-card"><div class="small text-muted">Next 7 days</div><div class="plan-window-value" th:text="'$' + ${#numbers.formatDecimal(planProjection.next7, 1, 'COMMA', 2, 'POINT')}"></div></div>
+                <div class="sub-card"><div class="small text-muted">Next 30 days</div><div class="plan-window-value" th:text="'$' + ${#numbers.formatDecimal(planProjection.next30, 1, 'COMMA', 2, 'POINT')}"></div></div>
+                <div class="sub-card"><div class="small text-muted">Next 90 days</div><div class="plan-window-value" th:text="'$' + ${#numbers.formatDecimal(planProjection.next90, 1, 'COMMA', 2, 'POINT')}"></div></div>
+                <div class="sub-card"><div class="small text-muted">Overdue</div><div class="plan-window-value" th:classappend="${planProjection.overdue > 0} ? 'text-danger'" th:text="'$' + ${#numbers.formatDecimal(planProjection.overdue, 1, 'COMMA', 2, 'POINT')}"></div></div>
+            </div>
+            <p class="small text-muted mt-3 mb-0" th:if="${planProjection.pausedPlans > 0}"
+               th:text="${planProjection.pausedPlans} + (${planProjection.pausedPlans} == 1 ? ' paused plan' : ' paused plans') + ' worth $' + ${#numbers.formatDecimal(planProjection.pausedAmount, 1, 'COMMA', 2, 'POINT')} + ' left out.'"></p>
+            <div class="plan-lists mt-3">
+                <div th:each="group : ${ {'Coming up', 'Overdue'} }" th:unless="${#lists.isEmpty(group == 'Overdue' ? planProjection.late : planProjection.upcoming)}"
+                     th:with="list=${group == 'Overdue' ? planProjection.late : planProjection.upcoming}">
+                    <div class="micro-header" th:text="${group}"></div>
+                    <a th:each="due, at : ${list}" th:if="${at.index < 5}" class="list-row px-0 plan-line" th:href="${due.href()}">
+                        <span class="min-w-0">
+                            <span class="row-title d-block" th:text="${due.memberName}"></span>
+                            <span class="row-meta d-block" th:text="${due.planLabel} + ' · ' + ${due.number} + ' of ' + ${due.count}"></span>
+                        </span>
+                        <span class="row-end">
+                            <span class="status-pill" th:classappend="${due.overdue} ? 'badge-delinquent' : 'badge-neutral'" th:text="'Due ' + ${due.dateText()}"></span>
+                            <span class="fw-semibold tabular-nums text-dark" th:text="'$' + ${#numbers.formatDecimal(due.amount, 1, 'COMMA', 2, 'POINT')}"></span>
+                        </span>
+                    </a>
+                    <p class="small text-muted mb-0 mt-2" th:if="${#lists.size(list) > 5}" th:text="${#lists.size(list) - 5} + ' more on the Calendar.'"></p>
+                </div>
+            </div>
+        </div>
+    </section>
     <!-- Nothing to review: a slim status line instead of a large empty card -->
     <div th:if="${#lists.isEmpty(reconciliationRows)}" class="surface-card card-body-pad mb-4 d-flex flex-wrap align-items-center gap-2 small text-muted">
         <i class="bi bi-check2-circle text-success" aria-hidden="true"></i>

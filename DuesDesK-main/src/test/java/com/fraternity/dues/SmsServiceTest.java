@@ -1,6 +1,7 @@
 package com.fraternity.dues;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -8,7 +9,6 @@ import static org.mockito.Mockito.when;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 class SmsServiceTest {
     @Test
@@ -48,10 +48,8 @@ class SmsServiceTest {
                 100, 50, 0, "Delinquent", "Never", true);
         when(store.getMembers()).thenReturn(List.of(delinquent, paid, muted));
         when(store.getSmsRemainingToday()).thenReturn(10);
-        when(store.getTwilioCredentials()).thenReturn(null);
         when(store.reserveSmsSlot()).thenReturn(true);
         SmsService service = new SmsService(store);
-        ReflectionTestUtils.setField(service, "simulationMode", true);
 
         SmsService.BulkMessageResult result =
                 service.sendMessageToMembersByStatus("Delinquent", "Hello {name}");
@@ -62,5 +60,6 @@ class SmsServiceTest {
         verify(store).reserveSmsSlot();
         verify(store).addSmsLog(org.mockito.ArgumentMatchers.argThat(log ->
                 "Alex Member".equals(log.getMemberName()) && "SIMULATED".equals(log.getDeliveryMode())));
+        assertNull(delinquent.getLastRemindedAt(), "a simulated text reaches nobody");
     }
 }

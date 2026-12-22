@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -24,18 +23,20 @@ public class PaymentPlanAgreementService {
 
     /** True when the member has an installment schedule to put in an agreement. */
     public static boolean hasPlan(Member member) {
-        return member != null && member.getInstallments() != null && !member.getInstallments().isEmpty();
+        return member != null && !PaymentPlans.current(member).isEmpty()
+                && (PaymentPlans.isActive(member) || member.getPaymentPlan() == null || member.getPaymentPlan().getEndedOn() == null);
     }
 
     public byte[] agreementPdf(Member member, AppSettings settings, LocalDate today) throws IOException {
         if (!hasPlan(member)) throw new IllegalArgumentException("This member has no installment plan to put in an agreement.");
-        List<PaymentInstallment> schedule = new ArrayList<>(member.getInstallments());
-        schedule.sort(Comparator.comparing(installment -> installment.getDueDate() == null ? "" : installment.getDueDate()));
+        List<PaymentInstallment> schedule = new ArrayList<>(PaymentPlans.current(member));
+        String planLabel = PaymentPlans.label(member);
+        boolean paused = PaymentPlans.isPaused(member);
         double covered = Money.cents(schedule.stream().mapToDouble(PaymentInstallment::getAmount).sum());
         double paid = Money.cents(schedule.stream().mapToDouble(PaymentInstallment::getPaidAmount).sum());
         double remaining = Money.cents(schedule.stream().mapToDouble(PaymentInstallment::getRemainingAmount).sum());
         String chapter = settings.getChapterName().isBlank() ? "the Chapter" : settings.getChapterName().trim();
-        boolean overdue = schedule.stream().anyMatch(PaymentInstallment::isOverdue);
+        boolean overdue = schedule.stream().anyMatch(installment -> PaymentPlans.isOverdue(member, installment, today));
         boolean complete = remaining < Money.HALF_CENT;
 
         ExecutivePdf pdf = new ExecutivePdf(settings.getChapterName(), "Payment plan agreement - " + member.getName(), false);
@@ -43,8 +44,9 @@ public class PaymentPlanAgreementService {
                 "Payment Plan Agreement", List.of(
                         new String[] {"Prepared", today.format(LONG_DATE)},
                         new String[] {"Member", member.getName()},
+                        new String[] {"Plan type", planLabel},
                         new String[] {"Installments", String.valueOf(schedule.size())}
-                ), complete ? "Paid" : overdue ? "Overdue" : "Active", complete ? Tone.SUCCESS : overdue ? Tone.DANGER : Tone.INDIGO);
+                ), complete ? "Paid" : paused ? "Paused" : overdue ? "Overdue" : "Active", complete ? Tone.SUCCESS : paused ? Tone.NEUTRAL : overdue ? Tone.DANGER : Tone.INDIGO);
 
         List<String> memberLines = new ArrayList<>();
         memberLines.add(member.getName());
@@ -57,6 +59,8 @@ public class PaymentPlanAgreementService {
         ));
 
         pdf.section("Balance covered by this plan");
+        pdf.pair("Payment schedule", planLabel + (schedule.size() > 1 ? ", " + dateText(schedule.getFirst().getDueDate())
+                + " to " + dateText(schedule.getLast().getDueDate()) : ""));
         pdf.pair("Total of all installments", money(covered));
         pdf.pair("Still to be paid under the plan", money(remaining));
         pdf.pair("Member's current account balance", money(member.getTotalOwed()));
@@ -71,8 +75,8 @@ public class PaymentPlanAgreementService {
             boolean partly = !isPaid && installment.getPaidAmount() >= Money.HALF_CENT;
             String status = isPaid ? "Paid" : partly ? "Partly paid (" + money(installment.getRemainingAmount()) + " left)" : "Due";
             rows.add(List.of(Cell.muted(String.valueOf(i + 1)), Cell.bold(dateText(installment.getDueDate())), Cell.of(installment.getDescription()),
-                    Cell.bold(money(installment.getAmount())), Cell.pill(isPaid ? "Paid" : partly ? "Partial" : installment.isOverdue() ? "Overdue" : "Due",
-                            isPaid ? Tone.SUCCESS : partly ? Tone.WARNING : installment.isOverdue() ? Tone.DANGER : Tone.NEUTRAL),
+                    Cell.bold(money(installment.getAmount())), Cell.pill(isPaid ? "Paid" : partly ? "Partial" : PaymentPlans.isOverdue(member, installment, today) ? "Overdue" : "Due",
+                            isPaid ? Tone.SUCCESS : partly ? Tone.WARNING : PaymentPlans.isOverdue(member, installment, today) ? Tone.DANGER : Tone.NEUTRAL),
                     Cell.muted(status)));
         }
         pdf.table(List.of(new Column("#", w * 0.06f, false), new Column("Due date", w * 0.17f, false), new Column("Description", w * 0.31f, false),

@@ -31,6 +31,12 @@
         .charge-form-total { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; font-size: 12.5px; color: var(--text-muted); margin-top: .75rem; }
         .charge-form-total strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
         .budget-panel-form { padding: .9rem; }
+        .receipt-pill { text-decoration: none; }
+        .receipt-pill.is-pdf { color: var(--status-danger-text); background: var(--status-danger-bg); border-color: var(--status-danger-border); }
+        .receipt-pill:hover, .receipt-pill:focus-visible { border-color: currentColor; text-decoration: none; }
+        .receipt-note { display: flex; align-items: flex-start; gap: .35rem; margin-top: .3rem; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+        .receipt-note[hidden] { display: none; }
+        .receipt-note.is-error { color: var(--status-danger-text); font-weight: 600; }
         .raised-row, .raised-row-head { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) 7.5rem; gap: .5rem; align-items: center; }
         .raised-row-head { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
         @media (max-width: 575px) { .raised-row, .raised-row-head { grid-template-columns: 1fr 1fr; } .raised-row .desc, .raised-row-head .desc { grid-column: 1 / -1; order: -1; } .charge-row, .charge-row-head { grid-template-columns: 1fr 1fr 2rem; } .charge-row .desc, .charge-row-head .desc { grid-column: 1 / -1; order: -1; } }
@@ -257,8 +263,11 @@
                     <input name="description" maxlength="200" class="form-control form-control-sm" placeholder="Event supplies" required>
                 </div>
                 <div class="col-12 col-md-3">
-                    <label class="form-label small fw-semibold">Receipt photo (PNG/JPEG, max 5 MB)</label>
-                    <input name="receipt" type="file" accept="image/png,image/jpeg" class="form-control form-control-sm">
+                    <label class="form-label small fw-semibold" th:for="|receipt-${budget.id}|">Receipt (PDF or photo, max 5 MB)</label>
+                    <input th:id="|receipt-${budget.id}|" name="receipt" type="file" data-receipt-input
+                           accept="application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg" class="form-control form-control-sm"
+                           th:attr="aria-describedby=|receiptNote-${budget.id}|">
+                    <div class="receipt-note" th:id="|receiptNote-${budget.id}|" data-receipt-note role="status" aria-live="polite" hidden></div>
                 </div>
                 <div class="col-12 col-md-2 d-grid">
                     <button type="submit" class="btn btn-fintech-primary btn-sm w-100">
@@ -276,8 +285,11 @@
                         <td>
                             <!--/* Only on charges recorded before dues credits were removed. */-->
                             <span th:if="${reimbursement.creditedMemberId != null}" class="badge text-bg-success">Dues credit</span>
-                            <a th:if="${reimbursement.receiptFileName != null}" th:href="@{/finance/receipts/{name}(name=${reimbursement.receiptFileName})}"
-                               th:attr="data-receipt=${reimbursement.receiptFileName}" target="_blank" rel="noopener">Receipt</a>
+                            <a th:if="${reimbursement.receiptFileName != null}" th:with="isPdf=${#strings.endsWith(reimbursement.receiptFileName, '.pdf')}"
+                               class="status-pill receipt-pill" th:classappend="${isPdf} ? 'is-pdf'"
+                               th:href="@{/finance/receipts/{name}(name=${reimbursement.receiptFileName})}"
+                               th:attr="data-receipt=${reimbursement.receiptFileName}, aria-label=${isPdf} ? 'Open PDF receipt' : 'Open receipt photo'"
+                               target="_blank" rel="noopener"><i class="bi" th:classappend="${isPdf} ? 'bi-file-earmark-pdf-fill' : 'bi-image'" aria-hidden="true"></i><span th:text="${isPdf} ? 'PDF' : 'Photo'">Photo</span></a>
                         </td>
                         <td class="text-end">$<span th:text="${#numbers.formatDecimal(reimbursement.amount, 1, 'COMMA', 2, 'POINT')}"></span></td>
                     </tr>
@@ -446,7 +458,40 @@
         budgets.forEach(function (b) { byId[b.id] = b; });
         var money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
-        // Desktop app: open receipts in the computer's image viewer instead of replacing the app window with them.
+        // Receipts: say straight away, next to the field, what was picked or why it can't be used. The server checks again.
+        var MAX_RECEIPT = 5 * 1024 * 1024;
+        if (document.documentElement.classList.contains('desktop-webview') || window.desktopBridge) {
+            // The desktop file dialog turns "accept" into one filter per photo type and knows no PDF filter, which would hide PDFs.
+            document.querySelectorAll('[data-receipt-input]').forEach(function (el) { el.removeAttribute('accept'); });
+        }
+        function fileSize(bytes) {
+            return bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1024 / 1024).toFixed(1) + ' MB';
+        }
+        function receiptProblem(file) {
+            if (!/\.(pdf|png|jpe?g)$/i.test(file.name) && !/^(application\/pdf|image\/(png|jpeg))$/.test(file.type)) {
+                return 'Receipts must be a PDF, PNG or JPEG file.';
+            }
+            if (file.size > MAX_RECEIPT) return 'That file is ' + fileSize(file.size) + '. Receipts can be up to 5 MB.';
+            return file.size ? '' : 'That file is empty. Choose another one.';
+        }
+        document.addEventListener('change', function (event) {
+            var input = event.target;
+            if (!input.matches || !input.matches('[data-receipt-input]')) return;
+            var note = document.getElementById(input.getAttribute('aria-describedby'));
+            var file = input.files && input.files[0];
+            var problem = file ? receiptProblem(file) : '';
+            input.setCustomValidity(problem);
+            input.classList.toggle('is-invalid', Boolean(problem));
+            note.hidden = !file;
+            note.textContent = '';
+            note.classList.toggle('is-error', Boolean(problem));
+            if (!file) return;
+            var isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+            note.appendChild(icon(problem ? 'bi-exclamation-circle' : isPdf ? 'bi-file-earmark-pdf-fill' : 'bi-image'));
+            note.appendChild(node('span', null, problem || (isPdf ? 'PDF' : 'Photo') + ' · ' + fileSize(file.size) + ' · ready to save'));
+        });
+
+        // Desktop app: open receipts in the computer's image or PDF viewer instead of replacing the app window with them.
         document.addEventListener('click', function (event) {
             var link = event.target.closest('a[data-receipt]');
             if (!link || !window.desktopBridge) return;
@@ -660,7 +705,11 @@
                 if (c.creditedTo) meta.appendChild(document.createTextNode(' · Dues credit to ' + c.creditedTo));
                 if (c.receipt) {
                     meta.appendChild(document.createTextNode(' · '));
-                    var link = node('a', null, 'Receipt');
+                    var pdf = /\.pdf$/.test(c.receipt);
+                    var link = node('a', 'status-pill receipt-pill' + (pdf ? ' is-pdf' : ''));
+                    link.appendChild(icon(pdf ? 'bi-file-earmark-pdf-fill' : 'bi-image'));
+                    link.appendChild(node('span', null, pdf ? 'PDF' : 'Photo'));
+                    link.setAttribute('aria-label', pdf ? 'Open PDF receipt' : 'Open receipt photo');
                     link.href = '/finance/receipts/' + encodeURIComponent(c.receipt);
                     link.dataset.receipt = c.receipt;
                     link.target = '_blank';

@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="'Payment plan: ' + ${member.name} + ' | DuesDesk'">Payment plan | DuesDesk</title>
+    <link href="/vendor/inter/inter.css" rel="stylesheet">
+    <link href="/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link href="/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        /* Payment plan page: only what the shared design system does not already provide */
+        .plan-head-pills { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; margin-top:.5rem; }
+        .plan-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(10.5rem,1fr)); gap:.9rem 1rem; align-items:start; }
+        .plan-rows { border-top:1px solid var(--border-subtle); margin-top:1.25rem; }
+        .plan-edit-row { display:grid; grid-template-columns:1.75rem minmax(9.5rem,1.1fr) minmax(8rem,.9fr) minmax(9rem,1.6fr) 2.25rem; gap:.6rem .8rem; align-items:center; padding:.7rem 0; border-bottom:1px solid var(--border-subtle); }
+        .plan-edit-row.is-head { padding:.55rem 0; font-size:12px; font-weight:600; color:var(--text-muted); }
+        .plan-edit-row .row-no { color:var(--text-muted); font-size:12.5px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; }
+        .plan-edit-row .plan-paid-note { grid-column:2 / -1; font-size:12px; color:var(--text-muted); margin-top:-.35rem; }
+        .plan-amount { position:relative; }
+        .plan-amount > span { position:absolute; left:.7rem; top:50%; transform:translateY(-50%); color:var(--text-muted); font-size:13px; pointer-events:none; }
+        .plan-amount input { padding-left:1.45rem; text-align:right; font-variant-numeric:tabular-nums; }
+        .plan-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem 1rem; margin-top:1.1rem; }
+        .plan-sum { font-size:13px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
+        .plan-sum strong { color:var(--text-primary); }
+        .plan-sum .is-off { color:var(--status-warning-text); font-weight:600; }
+        .plan-sum .is-over { color:var(--status-danger-text); font-weight:600; }
+        .plan-error { color:var(--status-danger-text); font-weight:600; font-size:13px; margin:.9rem 0 0; }
+        @media (max-width:640px) {
+            .plan-edit-row { grid-template-columns:1rem minmax(8.6rem,1.4fr) minmax(0,1fr) 1.75rem; gap:.5rem; }
+            .plan-edit-row.is-head { display:none; }
+            .plan-edit-row .plan-desc { grid-column:2 / 4; }
+            .plan-edit-row .plan-remove { grid-row:1; grid-column:4; }
+        }
+    </style>
+<th:block th:replace="~{fragments :: navStyles}"></th:block>
+<script th:replace="~{fragments :: themeInit}"></script>
+</head>
+<body>
+<div th:replace="~{fragments :: appHeader('dues')}"></div>
+<main class="container-xxl px-3 px-md-4 py-4 pb-5">
+    <div th:if="${toast}" data-auto-dismiss="6000" class="alert alert-success shadow-sm" role="status" th:text="${toast}"></div>
+    <div class="page-header">
+        <div>
+            <a class="page-eyebrow text-decoration-none" th:href="${ledgerHref}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Dues Ledger</a>
+            <h2 class="page-title" th:text="${member.name}">Member</h2>
+            <div class="plan-head-pills">
+                <button th:replace="~{fragments :: statusPill(${member})}"></button>
+                <th:block th:if="${plan.exists()}">
+                    <span class="status-pill badge-neutral" data-plan-label><i class="bi" th:classappend="${plan.recurring} ? 'bi-arrow-repeat' : 'bi-calendar-check'" aria-hidden="true"></i><span th:text="${plan.label}">Recurring • Monthly</span></span>
+                    <span class="badge-status" th:classappend="'badge-' + ${plan.tone}" th:text="${plan.status}">On track</span>
+                </th:block>
+                <span class="small text-muted tabular-nums" th:attr="data-texted-for=${member.id}" th:hidden="${member.lastRemindedAt == null}" th:text="${member.textedLabel}"></span>
+            </div>
+        </div>
+        <div class="page-actions" th:if="${plan.exists()}">
+            <button type="button" class="btn btn-fintech-outline btn-sm" data-text-queue th:attr="data-member-id=${member.id}"><i class="bi bi-chat-dots" aria-hidden="true"></i><span>Text Member</span></button>
+            <a class="btn btn-fintech-outline btn-sm desktop-document" data-document-type="agreement" download
+               th:attr="data-member-id=${member.id}" th:href="@{/members/{id}/agreement.pdf(id=${member.id})}"
+               title="A printable payment plan agreement with the schedule, policies and signature lines">
+                <i class="bi bi-file-earmark-text" aria-hidden="true"></i><span>Agreement (PDF)</span></a>
+            <th:block th:if="${plan.active}">
+                <form method="post" class="m-0" th:if="${!plan.paused}" th:action="@{/members/{id}/plan/pause(id=${member.id})}">
+                    <button type="submit" class="btn btn-fintech-outline btn-sm" data-loading-label="Pausing…" title="Stops reminders and takes the installments off the Calendar and Cash Flow until you resume"><i class="bi bi-pause" aria-hidden="true"></i><span>Pause</span></button>
+                </form>
+                <form method="post" class="m-0" th:if="${plan.paused}" th:action="@{/members/{id}/plan/resume(id=${member.id})}">
+                    <button type="submit" class="btn btn-fintech-primary btn-sm" data-loading-label="Resuming…"><i class="bi bi-play" aria-hidden="true"></i><span>Resume plan</span></button>
+                </form>
+                <form method="post" class="m-0" th:action="@{/members/{id}/plan/cancel(id=${member.id})}"
+                      onsubmit="return confirm('Cancel the rest of this payment plan?\n\nThe unpaid installments are removed. Payments already made stay on record, and the balance owed does not change.');">
+                    <button type="submit" class="btn btn-fintech-outline btn-sm text-danger" data-loading-label="Canceling…"><span>Cancel plan</span></button>
+                </form>
+                <button type="button" class="btn btn-sm" th:classappend="${plan.paused} ? 'btn-fintech-outline' : 'btn-fintech-primary'" data-plan-edit><i class="bi bi-pencil" aria-hidden="true"></i><span>Edit plan</span></button>
+            </th:block>
+        </div>
+    </div>
+
+    <div th:if="${plan.paused}" class="alert alert-warning small" role="note">
+        On hold since <strong th:text="${plan.pausedOn}"></strong>. Nothing on this plan is due, texted, or counted in the Calendar and Cash Flow. When you resume, installments that came due in the meantime move later by whole intervals.
+    </div>
+
+    <div class="kpi-bento mb-4" th:if="${plan.exists()}">
+        <div><div class="surface-card kpi-card h-100"><div class="kpi-label"><span th:text="${plan.overdueCount} > 0 ? 'Overdue since' : 'Next due'">Next due</span><span class="kpi-icon" aria-hidden="true"><i class="bi bi-calendar-event"></i></span></div>
+            <div class="kpi-value tabular-nums" th:text="${plan.active} ? (${plan.paused} ? 'On hold' : ${plan.nextDueText}) : 'Nothing due'"></div>
+            <div class="kpi-sub tabular-nums" th:text="${plan.active} ? '$' + ${#numbers.formatDecimal(plan.nextAmount, 1, 'COMMA', 2, 'POINT')} : 'The plan is paid off'"></div></div></div>
+        <div><div class="surface-card kpi-card h-100"><div class="kpi-label"><span>Paid so far</span><span class="kpi-icon tone-emerald" aria-hidden="true"><i class="bi bi-check2-circle"></i></span></div>
+            <div class="kpi-value tabular-nums" th:text="'$' + ${#numbers.formatDecimal(plan.paid, 1, 'COMMA', 2, 'POINT')}"></div>
+            <div class="progress-slim my-2"><div class="progress-fill tone-success" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Payment plan progress" th:attr="aria-valuenow=${plan.percent}" th:style="'width: ' + ${plan.percent} + '%;'"></div></div>
+            <div class="kpi-sub tabular-nums" th:text="${plan.paidCount} + ' of ' + ${plan.count} + ' installments'"></div></div></div>
+        <div><div class="surface-card kpi-card h-100"><div class="kpi-label"><span>Left on the plan</span><span class="kpi-icon tone-amber" aria-hidden="true"><i class="bi bi-hourglass-split"></i></span></div>
+            <div class="kpi-value tabular-nums" th:text="'$' + ${#numbers.formatDecimal(plan.remaining, 1, 'COMMA', 2, 'POINT')}"></div>
+            <div class="kpi-sub tabular-nums" th:text="${plan.overdueCount} > 0 ? '$' + ${#numbers.formatDecimal(plan.overdueAmount, 1, 'COMMA', 2, 'POINT')} + ' overdue' : 'Nothing overdue'"></div></div></div>
+        <div><div class="surface-card kpi-card h-100"><div class="kpi-label"><span>Balance owed</span><span class="kpi-icon" aria-hidden="true"><i class="bi bi-wallet2"></i></span></div>
+            <div class="kpi-value tabular-nums" th:text="'$' + ${#numbers.formatDecimal(member.totalOwed, 1, 'COMMA', 2, 'POINT')}"></div>
+            <div class="kpi-sub tabular-nums" th:text="${member.totalOwed - plan.remaining > 0.005} ? '$' + ${#numbers.formatDecimal(member.totalOwed - plan.remaining, 1, 'COMMA', 2, 'POINT')} + ' not on the plan' : 'All of it on the plan'"></div></div></div>
+    </div>
+
+    <section class="surface-card mb-4" id="planEditor" aria-labelledby="planEditorTitle" th:hidden="${!openEditor or (member.totalOwed <= 0.005 and !plan.active)}">
+        <div class="card-head">
+            <div>
+                <h3 class="section-title" id="planEditorTitle" th:text="${plan.active} ? 'Edit plan' : (${plan.complete} ? 'Start another plan' : 'Set up a payment plan')"></h3>
+                <p class="section-subtitle" th:text="${plan.active} ? 'Paid installments stay as they are. Change any date or amount below.' : 'Amounts split evenly. Change any one, such as a larger down payment, and the rest adjust.'"></p>
+            </div>
+        </div>
+        <form class="card-body-pad" id="planForm" novalidate>
+            <div class="plan-settings">
+                <div>
+                    <label class="form-label-fintech" for="planCadence">Repeats</label>
+                    <select id="planCadence" class="form-select">
+                        <option value="WEEKLY">Weekly</option>
+                        <option value="BIWEEKLY">Biweekly</option>
+                        <option value="MONTHLY">Monthly</option>
+                        <option value="CUSTOM">Every so many days</option>
+                        <option value="DATES">On specific dates</option>
+                    </select>
+                </div>
+                <div id="planIntervalField" hidden>
+                    <label class="form-label-fintech" for="planInterval">Days between payments</label>
+                    <input id="planInterval" type="text" inputmode="numeric" maxlength="3" class="form-control tabular-nums" autocomplete="off">
+                </div>
+                <div id="planStartField">
+                    <label class="form-label-fintech" for="planStart" th:text="${plan.active} ? 'Next due date' : 'First due date'">First due date</label>
+                    <input id="planStart" type="date" class="form-control">
+                </div>
+                <div>
+                    <label class="form-label-fintech" for="planCount" th:text="${plan.active} ? 'Payments left' : 'Number of payments'">Number of payments</label>
+                    <input id="planCount" type="text" inputmode="numeric" maxlength="2" class="form-control tabular-nums" autocomplete="off">
+                </div>
+                <div>
+                    <label class="form-label-fintech" for="planTotal">Total to schedule</label>
+                    <div class="plan-amount"><span aria-hidden="true">$</span><input id="planTotal" type="text" inputmode="decimal" class="form-control" autocomplete="off"></div>
+                    <div class="form-text tabular-nums" th:text="'Balance owed: $' + ${#numbers.formatDecimal(member.totalOwed, 1, 'COMMA', 2, 'POINT')}"></div>
+                </div>
+            </div>
+            <div class="plan-rows">
+                <div class="plan-edit-row is-head" aria-hidden="true"><span></span><span>Due date</span><span class="text-end">Amount</span><span>Description</span><span></span></div>
+                <div id="planRows"></div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <button type="button" class="btn btn-fintech-outline btn-sm" id="planAdd"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add installment</span></button>
+                <button type="button" class="btn btn-fintech-outline btn-sm" id="planEven"><i class="bi bi-distribute-horizontal" aria-hidden="true"></i><span>Split evenly</span></button>
+            </div>
+            <p class="plan-error" id="planError" role="alert" hidden></p>
+            <div class="plan-foot">
+                <div class="plan-sum" id="planSum" aria-live="polite"></div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-fintech-outline" id="planDiscard" th:if="${plan.active}">Discard changes</button>
+                    <button type="submit" class="btn btn-fintech-primary" id="planSave" th:text="${plan.active} ? 'Save changes' : 'Create plan'">Create plan</button>
+                </div>
+            </div>
+        </form>
+    </section>
+
+    <section class="surface-card mb-4" th:if="${!plan.exists() and member.totalOwed <= 0.005}">
+        <div class="card-body-pad text-center text-muted py-5">
+            <i class="bi bi-calendar2-check fs-3 d-block mb-2" aria-hidden="true"></i>
+            <span th:text="${member.name}"></span> owes nothing right now, so there is nothing to schedule.
+            <a th:href="@{/charges(member=${member.id})}">Add a charge</a> first, then set up the plan here.
+        </div>
+    </section>
+
+    <section class="surface-card" th:if="${plan.exists()}" aria-labelledby="scheduleTitle">
+        <div class="card-head">
+            <div>
+                <h3 class="section-title" id="scheduleTitle">Schedule</h3>
+                <p class="section-subtitle" th:text="${plan.label} + '. Payments go to the earliest unpaid installment.'"></p>
+            </div>
+            <a class="btn btn-fintech-outline btn-sm" th:if="${plan.active and !plan.paused}" th:href="@{/calendar(date=${plan.nextDue})}"><i class="bi bi-calendar3" aria-hidden="true"></i><span>See on Calendar</span></a>
+        </div>
+        <div class="card-body-pad pt-0">
+            <div class="table-responsive">
+                <table class="table table-fintech mb-0" id="planTable">
+                    <thead><tr><th>#</th><th>Due date</th><th>Description</th><th class="text-end">Amount</th><th class="text-end">Left to pay</th><th>Status</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+                    <tbody>
+                    <tr th:each="row, at : ${rows}">
+                        <td class="text-muted tabular-nums" th:text="${at.count}"></td>
+                        <td class="tabular-nums text-dark fw-medium text-nowrap" th:text="${row.dateText}"></td>
+                        <td th:text="${row.description}"></td>
+                        <td class="text-end tabular-nums" th:text="'$' + ${#numbers.formatDecimal(row.amount, 1, 'COMMA', 2, 'POINT')}"></td>
+                        <td class="text-end tabular-nums" th:text="'$' + ${#numbers.formatDecimal(row.remaining, 1, 'COMMA', 2, 'POINT')}"></td>
+                        <td><span class="badge-status" th:classappend="${row.tone}" th:text="${row.status}"></span>
+                            <span class="d-block small text-muted tabular-nums mt-1" th:if="${row.paidText != ''}" th:text="${row.paidText}"></span>
+                            <span class="d-block small text-muted tabular-nums mt-1" th:attr="data-texted-installment=${row.id}" th:hidden="${row.texted == ''}" th:text="${row.texted}"></span></td>
+                        <td class="text-end text-nowrap"><th:block th:unless="${row.paid}">
+                            <button type="button" class="btn btn-fintech-outline btn-sm" data-mark-paid th:attr="data-amount='$' + ${#numbers.formatDecimal(row.remaining, 1, 'COMMA', 2, 'POINT')},data-member-id=${member.id},data-installment-id=${row.id},aria-label='Mark installment ' + ${at.count} + ' paid'">Mark Paid</button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-text-queue title="Text about this installment" th:attr="data-member-id=${member.id},data-installment-id=${row.id},aria-label='Text ' + ${member.name} + ' about installment ' + ${at.count}"><i class="bi bi-chat-dots" aria-hidden="true"></i></button>
+                        </th:block></td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+</main>
+<script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+<script th:replace="~{fragments :: themeScript}"></script>
+<th:block th:replace="~{text-queue :: drawer}"></th:block>
+<script>
+    document.querySelectorAll('[data-auto-dismiss]').forEach(function (el) {
+        setTimeout(function () { el.remove(); }, parseInt(el.dataset.autoDismiss, 10));
+    });
+    document.addEventListener('click', function (event) {
+        // The desktop window can't download files, so the Java side saves the agreement instead.
+        var link = event.target.closest('.desktop-document');
+        if (!link || !window.desktopBridge) return;
+        event.preventDefault();
+        window.duesDeskSaveFlow(link, function () {
+            return window.desktopBridge.exportMemberDocument(link.dataset.memberId, link.dataset.documentType, '');
+        });
+    });
+</script>
+<script th:inline="javascript">
+    // Plan editor. Amounts are worked in cents. A row the treasurer has typed in keeps its value; the others share what is
+    // left when the total or number of payments changes, and follow the cadence when it or the first date changes.
+    (function () {
+        var member = { id: /*[[${member.id}]]*/ '', owed: /*[[${member.totalOwed}]]*/ 0 };
+        var saved = /*[[${rows}]]*/ [];
+        var editing = /*[[${plan.active}]]*/ false;
+        var version = /*[[${planVersion}]]*/ '';
+        var cadenceKey = /*[[${plan.cadenceKey}]]*/ 'MONTHLY';
+        var intervalDays = /*[[${plan.intervalDays}]]*/ 0;
+        var today = /*[[${today}]]*/ '';
+        var MAX = /*[[${maxInstallments}]]*/ 60;
+        var TOAST_KEY = 'duesdesk:plan-toast';
+
+        try {
+            var message = sessionStorage.getItem(TOAST_KEY);
+            if (message) { sessionStorage.removeItem(TOAST_KEY); window.duesDeskToast(message); }
+        } catch (e) { /* storage unavailable: the page itself shows the new schedule */ }
+
+        var card = document.getElementById('planEditor');
+        var form = document.getElementById('planForm');
+        var list = document.getElementById('planRows');
+        var cadence = document.getElementById('planCadence');
+        var interval = document.getElementById('planInterval');
+        var start = document.getElementById('planStart');
+        var count = document.getElementById('planCount');
+        var total = document.getElementById('planTotal');
+        var sum = document.getElementById('planSum');
+        var error = document.getElementById('planError');
+        var save = document.getElementById('planSave');
+        var rows = [];
+        var filling = false;
+
+        function cents(value) { return Math.round(Number(value) * 100); }
+        function money(value) { return (value / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        function parseMoney(text) {
+            var clean = String(text).replace(/[$,\s]/g, '');
+            return /^\d*\.?\d{0,2}$/.test(clean) && /\d/.test(clean) ? cents(clean) : NaN;
+        }
+        function iso(date) { return date.getFullYear() + '-' + ('0' + (date.getMonth() + 1)).slice(-2) + '-' + ('0' + date.getDate()).slice(-2); }
+        function step(from, times) {
+            if (!from) return '';
+            var p = from.split('-').map(Number);
+            if (cadence.value === 'MONTHLY' || cadence.value === 'DATES') {
+                var last = new Date(p[0], p[1] + times, 0).getDate();
+                return iso(new Date(p[0], p[1] - 1 + times, Math.min(p[2], last)));
+            }
+            var days = cadence.value === 'WEEKLY' ? 7 : cadence.value === 'BIWEEKLY' ? 14 : Math.max(1, parseInt(interval.value, 10) || 1);
+            return iso(new Date(p[0], p[1] - 1, p[2] + days * times));
+        }
+
+        function addRow(data) {
+            var row = { id: data.id || null, paid: data.paid || 0, amount: data.amount || 0, date: data.date || '', bad: false, ownAmount: false, ownDate: false };
+            row.el = document.createElement('div');
+            row.el.className = 'plan-edit-row';
+            row.no = document.createElement('span');
+            row.no.className = 'row-no';
+            row.dateInput = document.createElement('input');
+            row.dateInput.type = 'date';
+            row.dateInput.className = 'form-control form-control-sm';
+            row.dateInput.setAttribute('aria-label', 'Due date');
+            var dateBox = document.createElement('div');
+            dateBox.appendChild(row.dateInput);
+            var amountBox = document.createElement('div');
+            amountBox.className = 'plan-amount';
+            var sign = document.createElement('span');
+            sign.setAttribute('aria-hidden', 'true');
+            sign.textContent = '$';
+            row.amountInput = document.createElement('input');
+            row.amountInput.type = 'text';
+            row.amountInput.inputMode = 'decimal';
+            row.amountInput.autocomplete = 'off';
+            row.amountInput.className = 'form-control form-control-sm';
+            amountBox.appendChild(sign);
+            amountBox.appendChild(row.amountInput);
+            row.descInput = document.createElement('input');
+            row.descInput.type = 'text';
+            row.descInput.maxLength = 120;
+            row.descInput.className = 'form-control form-control-sm plan-desc';
+            row.descInput.value = data.description || 'Payment plan installment';
+            var remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'btn btn-ghost btn-sm plan-remove';
+            remove.innerHTML = '<i class="bi bi-x-lg" aria-hidden="true"></i>';
+            [row.no, dateBox, amountBox, row.descInput, remove].forEach(function (part) { row.el.appendChild(part); });
+            if (row.paid) {
+                var note = document.createElement('div');
+                note.className = 'plan-paid-note tabular-nums';
+                note.textContent = '$' + money(row.paid) + ' of this one is already paid.';
+                row.el.appendChild(note);
+            }
+            row.remove = remove;
+            row.dateInput.addEventListener('change', function () {
+                if (filling || row.dateInput.value === row.date) return;
+                row.date = row.dateInput.value;
+                row.ownDate = true;
+                showSum();
+            });
+            row.amountInput.addEventListener('input', function () {
+                var value = parseMoney(row.amountInput.value);
+                row.bad = isNaN(value);
+                row.amount = row.bad ? 0 : value;
+                row.ownAmount = true;
+                // While setting up, the rest re-split at once. On a running plan a change stays on its own row.
+                if (!editing) spread();
+                show(row);
+            });
+            row.amountInput.addEventListener('blur', function () { if (!row.bad) row.amountInput.value = money(row.amount); });
+            remove.addEventListener('click', function () {
+                if (rows.length < 2) return;
+                rows.splice(rows.indexOf(row), 1);
+                row.el.remove();
+                redate();
+                if (!editing) spread();
+                show();
+                rows[Math.max(0, rows.length - 1)].remove.focus();
+            });
+            rows.push(row);
+            list.appendChild(row.el);
+            return row;
+        }
+
+        // Shares what the typed-in rows leave of the total evenly over the others; odd cents go to the earliest ones.
+        function spread() {
+            var target = parseMoney(total.value);
+            if (isNaN(target)) return;
+            var free = rows.filter(function (row) { return !row.ownAmount; });
+            var left = rows.reduce(function (rest, row) { return row.ownAmount ? rest - (row.amount - row.paid) : rest; }, target);
+            if (!free.length) return;
+            left = Math.max(0, left);
+            var each = Math.floor(left / free.length), odd = left - each * free.length;
+            free.forEach(function (row, i) { row.amount = row.paid + each + (i < odd ? 1 : 0); row.bad = false; });
+        }
+        function redate() {
+            if (cadence.value === 'DATES') return;
+            rows.forEach(function (row, i) { if (!row.ownDate) row.date = step(start.value, i); });
+        }
+        function scheduled() { return rows.reduce(function (all, row) { return all + row.amount - row.paid; }, 0); }
+
+        function show(typing) {
+            filling = true;
+            rows.forEach(function (row, i) {
+                row.no.textContent = String(i + 1);
+                row.amountInput.setAttribute('aria-label', 'Amount of installment ' + (i + 1));
+                row.descInput.setAttribute('aria-label', 'Description of installment ' + (i + 1));
+                row.remove.setAttribute('aria-label', 'Remove installment ' + (i + 1));
+                row.remove.disabled = rows.length < 2;
+                if (row.dateInput.value !== row.date) row.dateInput.value = row.date;
+                if (row !== typing && !row.bad) row.amountInput.value = money(row.amount);
+            });
+            filling = false;
+            if (document.activeElement !== count) count.value = String(rows.length);
+            document.getElementById('planIntervalField').hidden = cadence.value !== 'CUSTOM';
+            document.getElementById('planStartField').hidden = cadence.value === 'DATES';
+            showSum();
+        }
+        function showSum() {
+            error.hidden = true;
+            var owed = cents(member.owed), now = scheduled(), target = parseMoney(total.value);
+            sum.textContent = '';
+            function part(text, className) {
+                var el = document.createElement(className === 'strong' ? 'strong' : 'span');
+                if (className && className !== 'strong') el.className = className;
+                el.textContent = text;
+                sum.appendChild(el);
+            }
+            part('Scheduled ');
+            part('$' + money(now), 'strong');
+            part(' of $' + money(owed) + ' owed. ');
+            var gap = isNaN(target) ? 0 : target - now;
+            if (now > owed) part('$' + money(now - owed) + ' too much. ', 'is-over');
+            else if (gap) part((gap > 0 ? '$' + money(gap) + ' short of' : '$' + money(-gap) + ' over') + ' the total above. ', 'is-off');
+            if (gap && rows.some(function (row) { return !row.ownAmount; })) {
+                var fix = document.createElement('button');
+                fix.type = 'button';
+                fix.className = 'btn btn-link btn-sm p-0 align-baseline';
+                fix.textContent = 'Adjust the other installments';
+                fix.addEventListener('click', function () { spread(); show(); });
+                sum.appendChild(fix);
+            }
+            var late = rows.filter(function (row) { return row.date && row.date < today; }).length;
+            if (late) part(' ' + late + (late === 1 ? ' due date is' : ' due dates are') + ' already past and will show as overdue.', 'is-off');
+        }
+        function fail(message, input) {
+            error.textContent = message;
+            error.hidden = false;
+            if (input) input.focus();
+        }
+
+        function resize(size) {
+            while (rows.length > size) rows.pop().el.remove();
+            while (rows.length < size) {
+                var before = rows[rows.length - 1];
+                addRow({ date: before ? step(before.date, 1) : start.value });
+            }
+        }
+        function reset() {
+            list.textContent = '';
+            rows = [];
+            var open = saved.filter(function (row) { return !row.paid; });
+            filling = true;
+            if (editing) {
+                cadence.value = cadenceKey;
+                interval.value = String(cadenceKey === 'CUSTOM' ? intervalDays : 10);
+                start.value = open[0].dueDate || '';
+                open.forEach(function (row) {
+                    addRow({ id: row.id, date: row.dueDate, amount: cents(row.amount), paid: cents(row.paidAmount), description: row.description });
+                });
+                total.value = money(scheduled());
+            } else {
+                var p = today.split('-').map(Number);
+                cadence.value = 'MONTHLY';
+                interval.value = '10';
+                start.value = iso(new Date(p[0], p[1], 1));
+                total.value = money(cents(member.owed));
+                resize(4);
+                spread();
+            }
+            cadence.dispatchEvent(new Event('change', { bubbles: true }));
+            filling = false;
+            show();
+        }
+
+        cadence.addEventListener('change', function () { if (!filling) { redate(); show(); } });
+        interval.addEventListener('input', function () { redate(); show(); });
+        start.addEventListener('change', function () { if (!filling) { redate(); show(); } });
+        count.addEventListener('input', function () {
+            var size = parseInt(count.value, 10);
+            if (!size || size < 1 || size > MAX) return;
+            resize(size);
+            spread();
+            show();
+        });
+        count.addEventListener('blur', function () { count.value = String(rows.length); });
+        total.addEventListener('input', function () { spread(); show(); });
+        total.addEventListener('blur', function () { var value = parseMoney(total.value); if (!isNaN(value)) total.value = money(value); });
+        document.getElementById('planAdd').addEventListener('click', function () {
+            if (rows.length >= MAX) return fail('A plan can have up to ' + MAX + ' unpaid installments.');
+            resize(rows.length + 1);
+            if (!editing) spread();
+            show();
+            rows[rows.length - 1].amountInput.focus();
+        });
+        document.getElementById('planEven').addEventListener('click', function () {
+            rows.forEach(function (row) { row.ownAmount = false; });
+            spread();
+            show();
+        });
+        document.querySelectorAll('[data-plan-edit]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                card.hidden = false;
+                card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+                rows[0].amountInput.focus({ preventScroll: true });
+            });
+        });
+        var discard = document.getElementById('planDiscard');
+        if (discard) discard.addEventListener('click', function () { reset(); card.hidden = true; });
+
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (save.disabled) return;
+            for (var i = 0; i < rows.length; i++) {
+                var row = rows[i];
+                if (!row.date) return fail('Choose a due date for installment ' + (i + 1) + '.', row.dateInput);
+                if (row.bad || row.amount <= 0) return fail('Enter an amount above $0 for installment ' + (i + 1) + '.', row.amountInput);
+                if (row.amount <= row.paid) return fail('Installment ' + (i + 1) + ' already has $' + money(row.paid) + ' paid, so its amount must be higher than that.', row.amountInput);
+            }
+            var days = parseInt(interval.value, 10) || 0;
+            if (cadence.value === 'CUSTOM' && (days < 1 || days > 366)) return fail('Enter a number of days between 1 and 366.', interval);
+            if (scheduled() > cents(member.owed)) return fail('These installments add up to more than the $' + money(cents(member.owed)) + ' owed. Lower an amount, or adjust the others.');
+            save.disabled = true;
+            fetch('/members/' + encodeURIComponent(member.id) + '/plan', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({
+                    cadence: cadence.value, intervalDays: days, version: version,
+                    startDate: cadence.value === 'DATES' ? rows.map(function (row) { return row.date; }).sort()[0] : start.value,
+                    installments: rows.map(function (row) { return { id: row.id, dueDate: row.date, amount: row.amount / 100, description: row.descInput.value }; })
+                })
+            }).then(function (response) {
+                return response.json().catch(function () { return { ok: false }; });
+            }, function () { return { ok: false }; }).then(function (result) {
+                if (!result.ok) {
+                    save.disabled = false;
+                    fail(result.message || 'The plan could not be saved. Check that DuesDesk is still running, then try again.');
+                    return;
+                }
+                try { sessionStorage.setItem(TOAST_KEY, result.message); } catch (e) { /* the page still shows the new plan */ }
+                window.location.replace(window.location.pathname);
+            });
+        });
+        reset();
+
+        // Mark Paid records the rest of an installment as paid today; the second click confirms, since it is a real payment.
+        // The Calendar's detail card can use another date.
+        document.querySelectorAll('[data-mark-paid]').forEach(function (button) {
+            button.addEventListener('blur', function () { delete button.dataset.sure; button.textContent = 'Mark Paid'; });
+            button.addEventListener('click', function () {
+                if (!button.dataset.sure) { button.dataset.sure = '1'; button.textContent = 'Paid ' + button.dataset.amount + ' today?'; return; }
+                button.disabled = true;
+                fetch('/members/' + encodeURIComponent(button.dataset.memberId) + '/installments/' + encodeURIComponent(button.dataset.installmentId) + '/paid', {
+                    method: 'POST', headers: { 'Accept': 'application/json' }
+                }).then(function (response) { return response.json(); }).catch(function () { return { ok: false }; }).then(function (result) {
+                    if (!result.ok) {
+                        button.disabled = false;
+                        window.duesDeskToast(result.message || 'The payment could not be saved. Check that DuesDesk is still running, then try again.');
+                        return;
+                    }
+                    try { sessionStorage.setItem(TOAST_KEY, result.message); } catch (e) { /* the page still shows it as paid */ }
+                    if (window.duesDeskRememberScroll) window.duesDeskRememberScroll();
+                    window.location.replace(window.location.pathname);
+                });
+            });
+        });
+    })();
+</script>
+</body>
+</html>

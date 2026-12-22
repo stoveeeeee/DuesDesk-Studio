@@ -36,7 +36,6 @@ class ReminderSequenceTest {
 
     private static ReminderSequenceService sequence(Store store) {
         SmsService sms = new SmsService(store);
-        ReflectionTestUtils.setField(sms, "simulationMode", true);
         return new ReminderSequenceService(store, sms);
     }
 

@@ -14,10 +14,16 @@ public class Member {
     private double paidThisMonth;
     private String status;
     private String lastTextedDate;
+    /** When this member was last texted for real (ISO date-time), or null. {@code lastTextedDate} is the display text. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String lastRemindedAt;
     private boolean muteReminders;
     private List<PaymentRecord> paymentHistory = new ArrayList<>();
     private List<ChargeRecord> charges = new ArrayList<>();
     private List<PaymentInstallment> installments = new ArrayList<>();
+    /** How the installments repeat and whether they are on hold; null when there is no plan or an older save has none. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private PaymentPlan paymentPlan;
     private String clearedUntilDate;
     private List<MemberCredit> credits = new ArrayList<>();
     /** Other names this member's payments arrive under (a parent, a Venmo handle), remembered from confirmed matches. */
@@ -70,6 +76,11 @@ public class Member {
     public void setStatus(String status) { this.status = status; }
     public String getLastTextedDate() { return lastTextedDate; }
     public void setLastTextedDate(String lastTextedDate) { this.lastTextedDate = lastTextedDate; }
+    public String getLastRemindedAt() { return lastRemindedAt; }
+    public void setLastRemindedAt(String lastRemindedAt) { this.lastRemindedAt = lastRemindedAt; }
+    /** "Texted Dec 22", or the older display text ("Never", "Oct 20, 10:08 AM") when nothing newer is saved. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getTextedLabel() { return TextQueueService.textedLabel(lastRemindedAt, lastTextedDate); }
     public boolean isMuteReminders() { return muteReminders; }
     public void setMuteReminders(boolean muteReminders) { this.muteReminders = muteReminders; }
     public List<PaymentRecord> getPaymentHistory() { return paymentHistory; }
@@ -78,6 +89,8 @@ public class Member {
     public void setCharges(List<ChargeRecord> charges) { this.charges = charges; }
     public List<PaymentInstallment> getInstallments() { return installments; }
     public void setInstallments(List<PaymentInstallment> installments) { this.installments = installments; }
+    public PaymentPlan getPaymentPlan() { return paymentPlan; }
+    public void setPaymentPlan(PaymentPlan paymentPlan) { this.paymentPlan = paymentPlan; }
     public String getClearedUntilDate() { return clearedUntilDate; }
     public void setClearedUntilDate(String clearedUntilDate) { this.clearedUntilDate = clearedUntilDate; }
     public List<MemberCredit> getCredits() {

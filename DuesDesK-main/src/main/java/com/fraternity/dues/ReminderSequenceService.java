@@ -58,16 +58,16 @@ public class ReminderSequenceService {
         }
     }
 
-    public record RunResult(int steps, int texts, int notices, int flagged, int notSent) {
+    public record RunResult(int steps, int texts, int notices, int flagged, int notSent, String note) {
         public String summary() {
-            if (steps == 0) return "No reminder steps were due today.";
+            if (steps == 0 && notSent == 0) return "No reminder steps were due today.";
             List<String> parts = new ArrayList<>();
             if (texts > 0) parts.add(texts + (texts == 1 ? " text" : " texts"));
             if (notices > 0) parts.add(notices + (notices == 1 ? " past-due notice" : " past-due notices"));
             if (flagged > 0) parts.add(flagged + (flagged == 1 ? " officer review flag" : " officer review flags"));
-            String done = parts.isEmpty() ? steps + " steps" : String.join(", ", parts);
+            String done = parts.isEmpty() ? steps == 0 ? "no texts went out" : steps + " steps" : String.join(", ", parts);
             return "Reminder sequence ran: " + done + "." + (notSent > 0 ? " " + notSent
-                    + (notSent == 1 ? " text was" : " texts were") + " not sent and will be tried again on the next run." : "");
+                    + (notSent == 1 ? " text was" : " texts were") + " not sent and will be tried again on the next run." : "") + note;
         }
     }
 
@@ -85,9 +85,9 @@ public class ReminderSequenceService {
                         charge.getDescription() == null || charge.getDescription().isBlank() ? "Dues charge" : charge.getDescription());
             }
         }
-        for (PaymentInstallment installment : member.getInstallments() == null ? List.<PaymentInstallment>of() : member.getInstallments()) {
+        for (PaymentInstallment installment : PaymentPlans.collectible(member)) {
             LocalDate due = parse(installment.getDueDate());
-            if (due == null || installment.isPaid()) continue;
+            if (due == null) continue;
             if (best == null || due.isBefore(best.dueDate())) {
                 best = new Anchor("installment:" + installment.getId(), due, installment.getRemainingAmount(),
                         installment.getDescription() == null || installment.getDescription().isBlank()
@@ -95,6 +95,7 @@ public class ReminderSequenceService {
             }
         }
         if (best != null) return best;
+        if (PaymentPlans.isPaused(member)) return null; // the balance is covered by a plan the treasurer put on hold
         if (Money.positive(member.getPastDueBalance())) {
             LocalDate since = parse(member.getPastDueSince());
             if (since == null) since = today;
@@ -195,6 +196,7 @@ public class ReminderSequenceService {
         int notices = 0;
         int flagged = 0;
         int notSent = 0;
+        SmsService.SendOutcome last = null;
         AppSettings settings = store.getSettings();
         boolean changed = closeResolvedReviews(today);
         for (Plan plan : preview(today)) {
@@ -208,9 +210,14 @@ public class ReminderSequenceService {
                         outcome = "Not texted: reminders are muted for this member";
                         break;
                     }
+                    if (last != null && last.stop()) { // No credits or no connection: the rest wait for the next run.
+                        notSent++;
+                        continue;
+                    }
                     String template = ReminderStep.FRIENDLY.equals(plan.stage()) ? settings.getSmsTemplate() : settings.getSequenceFirmTemplate();
                     String body = smsService.formatTemplate(template, member, plan.getDueDate(), plan.anchor().label(), plan.getAmount());
                     SmsService.SendOutcome sent = smsService.sendSequenceText(member, body);
+                    last = sent;
                     if (!sent.sent()) {
                         notSent++;
                         continue;
@@ -222,10 +229,14 @@ public class ReminderSequenceService {
                 case ReminderStep.NOTICE -> {
                     notices++;
                     outcome = "Notice ready to print or send";
-                    if (!member.isMuteReminders()) {
+                    if (!member.isMuteReminders() && last != null && last.stop()) {
+                        notSent++;
+                        outcome += "; text not sent";
+                    } else if (!member.isMuteReminders()) {
                         String body = smsService.formatTemplate(settings.getSequenceNoticeTemplate(), member, plan.getDueDate(),
                                 plan.anchor().label(), plan.getAmount());
                         SmsService.SendOutcome sent = smsService.sendSequenceText(member, body);
+                        last = sent;
                         if (sent.sent()) texts++;
                         else notSent++;
                         outcome += sent.sent() ? "; " + sent.outcome().toLowerCase(java.util.Locale.ROOT) : "; text not sent";
@@ -256,7 +267,8 @@ public class ReminderSequenceService {
                 store.save();
             }
         }
-        return new RunResult(steps, texts, notices, flagged, notSent);
+        return new RunResult(steps, texts, notices, flagged, notSent,
+                last == null ? "" : SmsService.note(last.sent(), last.outcome(), last.quotaRemaining(), last.stop()));
     }
 
     /** Remembers when an undated past-due balance appeared, and clears flags once the account is current again. */

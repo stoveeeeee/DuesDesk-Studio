@@ -9,6 +9,9 @@ public class Resident {
     private double balanceDue;
     private double paidThisMonth;
     private String lastTextedDate = "Never";
+    /** When this resident was last texted for real (ISO date-time), or null. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String lastRemindedAt;
     private boolean muteReminders;
     // Itemized extras (utilities, parking, fines...). Each one is already included in balanceDue.
     private java.util.List<ChargeRecord> charges = new java.util.ArrayList<>();
@@ -57,6 +60,10 @@ public class Resident {
     public void setBalanceDue(double balanceDue) { this.balanceDue = Money.cents(balanceDue); }
     public double getPaidThisMonth() { return paidThisMonth; }
     public void setPaidThisMonth(double paidThisMonth) { this.paidThisMonth = Money.cents(paidThisMonth); }
+    public String getLastRemindedAt() { return lastRemindedAt; }
+    public void setLastRemindedAt(String lastRemindedAt) { this.lastRemindedAt = lastRemindedAt; }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getTextedLabel() { return TextQueueService.textedLabel(lastRemindedAt, lastTextedDate); }
     public String getLastTextedDate() { return lastTextedDate; }
     public void setLastTextedDate(String lastTextedDate) { this.lastTextedDate = lastTextedDate; }
     public boolean isMuteReminders() { return muteReminders; }

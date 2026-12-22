@@ -149,6 +149,9 @@ public class DashboardController {
         model.addAttribute("hasNextPage", currentPage < totalPages);
         model.addAttribute("paymentHistoryByMember", paymentHistoryByMember);
         model.addAttribute("accountSummaries", accountSummaries);
+        Map<String, PaymentPlans.View> plans = new LinkedHashMap<>();
+        ledgerMembers.forEach(member -> plans.put(member.getId(), PaymentPlans.view(member, LocalDate.now())));
+        model.addAttribute("planViews", plans);
         // Rendered reminder for every member who owes, for the Email / Messages / Copy quick actions in the ledger.
         Map<String, String> reminderTexts = new LinkedHashMap<>();
         allMembers.stream().filter(member -> Money.positive(member.getTotalOwed()))
@@ -413,6 +416,7 @@ public class DashboardController {
         model.addAttribute("totalInflow", totals.inflow());
         model.addAttribute("totalOutflow", totals.outflow());
         model.addAttribute("net", totals.net());
+        model.addAttribute("planProjection", PaymentPlans.projection(roster, LocalDate.now()));
         return "flow";
     }
 
@@ -526,13 +530,15 @@ public class DashboardController {
         double installmentPaidAmount = 0;
         double installmentTotalAmount = 0;
         if (member.getInstallments() != null) {
-            for (PaymentInstallment installment : member.getInstallments()) {
+            // The current plan's progress; while it is paused none of it is due.
+            boolean paused = PaymentPlans.isPaused(member);
+            for (PaymentInstallment installment : PaymentPlans.current(member)) {
                 installmentCount++;
                 if (installment.isPaid()) installmentsPaid++;
                 installmentPaidAmount += installment.getPaidAmount();
                 installmentTotalAmount += installment.getAmount();
                 LocalDate date = parseDate(installment.getDueDate());
-                if (date != null && installment.getRemainingAmount() > 0.005
+                if (!paused && date != null && installment.getRemainingAmount() > 0.005
                         && (nextDue == null || date.isBefore(nextDue))) {
                     nextDue = date;
                     dueAmount = installment.getRemainingAmount();
@@ -678,6 +684,7 @@ public class DashboardController {
         String memberName = store.findMemberById(memberId).map(Member::getName).orElse("the member");
         redirect.addFlashAttribute("toast", !reconciled
                 ? "Transaction could not be reconciled. It may already be processed or the selected member may not exist."
+                : store.tiedToRecordedPayment(id) ? "Transaction matched to the installment payment already on " + memberName + "'s account, so it is counted once."
                 : rememberAlias && payer != null && !payer.isBlank() && !normalizeName(payer).equals(normalizeName(memberName))
                     ? "Transaction matched and payment recorded. \"" + payer.trim() + "\" will be suggested for " + memberName + " from now on."
                     : "Transaction matched and payment recorded.");
@@ -826,6 +833,9 @@ public class DashboardController {
         List<RecurringBill> bills = store.getRecurringBills();
         Map<String, List<Map<String, Object>>> billsDue = BillCalendar.dueByDay(bills, selectedMonth, LocalDate.now());
 
+        // Payment plans, read live from each member's plan: what is still expected, and what has been paid.
+        Map<LocalDate, List<PaymentPlans.Entry>> planEntries = PaymentPlans.calendar(store.getMembers(), selectedMonth, LocalDate.now());
+
         Map<LocalDate, List<CalendarPayment>> paymentsByDate = new LinkedHashMap<>();
         List<Member> paymentHistoryMembers = new ArrayList<>(store.getMembers());
         paymentHistoryMembers.addAll(store.getArchivedMembers()); // history survives a semester rollover
@@ -837,7 +847,10 @@ public class DashboardController {
                     LocalDate paymentDate = LocalDate.parse(payment.getDate().substring(0, 10));
                     if (YearMonth.from(paymentDate).equals(selectedMonth)) {
                         paymentsByDate.computeIfAbsent(paymentDate, ignored -> new ArrayList<>())
-                                .add(new CalendarPayment(member.getName(), payment));
+                                .add(new CalendarPayment(member.getName(), payment)
+                                        .withPlan(planEntries.getOrDefault(paymentDate, List.of()).stream()
+                                                .filter(entry -> entry.counted() && entry.memberId().equals(member.getId())
+                                                        && java.util.Objects.equals(entry.paymentKey(), payment.getIdempotencyKey())).toList()));
                     }
                 } catch (DateTimeParseException ignored) {
                     // Older imports may have no usable day-level date.
@@ -876,7 +889,8 @@ public class DashboardController {
             days.add(new CalendarDay(currentDate.toString(), in.size(),
                     in.stream().mapToDouble(item -> item.getPayment().getAmount()).sum(),
                     out.size(), -out.stream().mapToDouble(item -> item.getPayment().getAmount()).sum())
-                    .withBillCount(billsDue.getOrDefault(currentDate.toString(), List.of()).size()));
+                    .withBillCount(billsDue.getOrDefault(currentDate.toString(), List.of()).size())
+                    .withPlans(planEntries.getOrDefault(currentDate, List.of())));
         }
         while (days.size() % 7 != 0) days.add(new CalendarDay(null, 0, 0));
 
@@ -884,6 +898,9 @@ public class DashboardController {
         Map<String, List<Map<String, Object>>> dayDetails = new LinkedHashMap<>();
         paymentsByDate.forEach((day, entries) -> dayDetails.put(day.toString(), entries.stream()
                 .map(item -> Map.<String, Object>of(
+                        "plan", item.getPlan().stream().mapToDouble(PaymentPlans.Entry::amount).sum(),
+                        "position", item.getPlanText(),
+                        "installmentId", item.getPlan().isEmpty() ? "" : item.getPlan().get(0).installmentId(),
                         "name", item.getMemberName() == null ? "" : item.getMemberName(),
                         "description", item.getPayment().getDescription() == null ? "" : item.getPayment().getDescription(),
                         "amount", item.getPayment().getAmount(),
@@ -896,6 +913,14 @@ public class DashboardController {
         model.addAttribute("billReminders", BillCalendar.reminders(bills, LocalDate.now()));
         model.addAttribute("billFrequencies", RecurringBill.FREQUENCY_ORDER.stream()
                 .collect(java.util.stream.Collectors.toMap(key -> key, RecurringBill.FREQUENCIES::get, (a, b) -> a, LinkedHashMap::new)));
+        Map<String, List<Map<String, Object>>> planDetails = new LinkedHashMap<>();
+        planEntries.forEach((day, entries) -> planDetails.put(day.toString(), entries.stream().map(PaymentPlans.Entry::toMap).toList()));
+        model.addAttribute("planDetails", planDetails);
+        // Money already in the day's payments is listed there, so this list is what is expected or only noted.
+        model.addAttribute("planSelectedDay", planEntries.getOrDefault(selectedDate, List.of()).stream().filter(entry -> !entry.counted()).toList());
+        model.addAttribute("monthPlanTotal", planTotal(planEntries, entry -> !entry.isPaid()));
+        model.addAttribute("monthPlanCollected", planTotal(planEntries, PaymentPlans.Entry::counted));
+        model.addAttribute("monthPlanOverdue", planTotal(planEntries, entry -> PaymentPlans.OVERDUE.equals(entry.state())));
         model.addAttribute("billSelectedDay", billsDue.getOrDefault(selectedDate.toString(), List.of()));
 
         List<CalendarPayment> selectedPayments = paymentsByDate.getOrDefault(selectedDate, List.of());
@@ -923,6 +948,10 @@ public class DashboardController {
         return "calendar";
     }
 
+    private static double planTotal(Map<LocalDate, List<PaymentPlans.Entry>> entries, java.util.function.Predicate<PaymentPlans.Entry> which) {
+        return Money.cents(entries.values().stream().flatMap(List::stream).filter(which).mapToDouble(PaymentPlans.Entry::amount).sum());
+    }
+
     private List<MetricGroup> metricGroups(List<Member> members) {
         double recordedPayments = members.stream()
                 .filter(member -> member.getPaymentHistory() != null)
@@ -942,13 +971,19 @@ public class DashboardController {
         double monthlyInflow = members.stream().mapToDouble(Member::getPaidThisMonth).sum();
         double collectionVelocity = monthlyInflow / LocalDate.now().getDayOfMonth();
 
+        PaymentPlans.Projection plans = PaymentPlans.projection(members, LocalDate.now());
+        boolean anyPlans = plans.activePlans() > 0;
+
         return List.of(
                 new MetricGroup("Cash Flow & Expected Return", List.of(
-                        metric("Gross Expected Weekly/Monthly Return", "—", "Total scheduled installments due in a selected week or month; installment schedules are not tracked yet."),
+                        metric("Gross Expected Weekly/Monthly Return", anyPlans ? money(plans.next7()) + " / " + money(plans.next30()) : "—",
+                                "Payment plan installments due in the next 7 and 30 days, from " + plans.activePlans()
+                                        + (plans.activePlans() == 1 ? " active plan." : " active plans.") + " Paused plans are left out."),
                         metric("Risk-Adjusted Expected Return", "—", "Gross expected return × historical on-time rate + expected late recoveries; due schedules and recovery forecasts are not tracked yet."),
                         metric("Collection Velocity (Run Rate)", money(collectionVelocity) + " / day", "Current-month collected amount divided by elapsed calendar days."),
                         metric("Billing Cycle Burn-Down Rate", "—", "Remaining unpaid term balance ÷ weeks left in term; term dates are not tracked yet."),
-                        metric("Monthly / Term Recurring Revenue (MRR / TRR)", "—", "Contracted recurring plan revenue; plan schedules are not tracked yet."),
+                        metric("Monthly / Term Recurring Revenue (MRR / TRR)", anyPlans ? money(plans.next30()) + " / " + money(plans.scheduled() + plans.overdue()) : "—",
+                                "Payment plan income due in the next 30 days, and everything still to be paid on active plans."),
                         metric("Cumulative Realization Curve (% by Week n)", "—", "Share of term dues collected by each week; term-level history is not tracked yet.")
                 )),
                 new MetricGroup("Collection Health & Delinquency", List.of(
@@ -957,7 +992,8 @@ public class DashboardController {
                         metric("Delinquency / Default Rate", percent(delinquencyRate), money(pastDue) + " past due out of recorded collections plus current outstanding; historical payment records may be incomplete."),
                         metric("AR Aging Buckets", "—", "Current, 1–30, 31–60, and 61–90+ days past due; charge due dates are needed to age balances."),
                         metric("Days Sales Outstanding (DSO)", "—", "Average days from invoice issue to payment; invoice dates are not tracked yet."),
-                        metric("Payment Plan Compliance Rate", "—", "Plan members with no missed or bounced installments; installment schedules are not tracked yet.")
+                        metric("Payment Plan Compliance Rate", anyPlans ? percent(plans.onTrackPlans() * 100.0 / plans.activePlans()) : "—",
+                                "Active payment plans with no overdue installment (" + plans.onTrackPlans() + " of " + plans.activePlans() + ").")
                 )),
                 new MetricGroup("Member Value & Roster Economics", List.of(
                         metric("Average Dues Per Member (ADPM)", money(averageDues), "Recorded dues collected ÷ current roster members (" + activeMembers + ")."),
@@ -1126,6 +1162,20 @@ public class DashboardController {
         private int billCount;
         public int getBillCount() { return billCount; }
         public CalendarDay withBillCount(int billCount) { this.billCount = billCount; return this; }
+        /** Payment plan entries on this day. */
+        private List<PaymentPlans.Entry> plans = List.of();
+        public List<PaymentPlans.Entry> getPlans() { return plans; }
+        public CalendarDay withPlans(List<PaymentPlans.Entry> plans) { this.plans = plans; return this; }
+        private double planSum(java.util.function.Predicate<PaymentPlans.Entry> which) {
+            return Money.cents(plans.stream().filter(which).mapToDouble(PaymentPlans.Entry::amount).sum());
+        }
+        /** Plan payments received on this day; already part of {@code total}. */
+        public double getPlanCollected() { return planSum(PaymentPlans.Entry::counted); }
+        /** Still to come on this day, and what was due on it and is late. Neither is part of {@code total}. */
+        public double getPlanScheduled() { return planSum(entry -> PaymentPlans.SCHEDULED.equals(entry.state())); }
+        public double getPlanOverdue() { return planSum(entry -> PaymentPlans.OVERDUE.equals(entry.state())); }
+        /** "$450", or "$450.50" when there are cents: a calendar cell has little room. */
+        public String brief(double amount) { return String.format(java.util.Locale.US, amount == Math.rint(amount) ? "$%,.0f" : "$%,.2f", amount); }
         public int getOutflowCount() { return outflowCount; }
         public double getOutflowTotal() { return outflowTotal; }
         public String getDate() { return date; }
@@ -1145,6 +1195,17 @@ public class DashboardController {
             this.memberName = memberName;
             this.payment = payment;
             this.source = source;
+        }
+        /** The installments this payment went toward, if any. */
+        private List<PaymentPlans.Entry> plan = List.of();
+        public List<PaymentPlans.Entry> getPlan() { return plan; }
+        public CalendarPayment withPlan(List<PaymentPlans.Entry> plan) { this.plan = plan; return this; }
+        /** "Installment 2 of 4", or "Installments 2, 3 of 4" when one payment covered several. */
+        public String getPlanText() {
+            if (plan.isEmpty()) return "";
+            if (plan.size() == 1 || plan.stream().anyMatch(entry -> entry.number() == 0)) return plan.get(0).getPosition();
+            return "Installments " + plan.stream().map(entry -> String.valueOf(entry.number())).collect(java.util.stream.Collectors.joining(", "))
+                    + " of " + plan.get(0).count();
         }
         public String getMemberName() { return memberName; }
         public PaymentRecord getPayment() { return payment; }
@@ -1203,6 +1264,7 @@ public class DashboardController {
         if (store.getSmsRemainingToday() == 0 && result.sent() < result.eligible()) {
             summary += " Daily SMS allowance reached.";
         }
+        summary += smsService.lastSendNote();
         redirect.addFlashAttribute("toast", summary);
         return "redirect:/#statusMessaging";
     }
@@ -1224,9 +1286,6 @@ public class DashboardController {
     public String settingsPage(Model model) {
         model.addAttribute("settings", store.getSettings());
         model.addAttribute("smsLogs", store.getSmsLogs());
-        model.addAttribute("hasTwilioCredentials", store.hasTwilioCredentials());
-        model.addAttribute("twilioEnabled", store.isTwilioEnabled());
-        model.addAttribute("twilioLiveConfigured", smsService.isLiveConfigured());
         model.addAttribute("credentialStoreName", cloudBackupService == null ? AppPaths.credentialStoreName() : cloudBackupService.credentialStoreName());
         model.addAttribute("cloudFolders", AppPaths.detectCloudFolders());
         model.addAttribute("isWindows", AppPaths.currentOs() == AppPaths.Os.WINDOWS);
@@ -1246,43 +1305,6 @@ public class DashboardController {
             store.save();
         }
         return org.springframework.http.ResponseEntity.noContent().build();
-    }
-
-    @PostMapping("/settings/twilio")
-    public synchronized String updateTwilioSettings(
-            @RequestParam(required = false, defaultValue = "") String accountSid,
-            @RequestParam(required = false, defaultValue = "") String authToken,
-            @RequestParam(required = false, defaultValue = "") String fromNumber,
-            @RequestParam(defaultValue = "false") boolean enabled,
-            RedirectAttributes redirect) {
-        String sid = accountSid.trim();
-        String token = authToken.trim();
-        String number = fromNumber.trim();
-        Store.TwilioCredentials existing = store.getTwilioCredentials();
-
-        if (sid.isEmpty() && token.isEmpty() && number.isEmpty() && existing != null) {
-            store.saveTwilioCredentials(new Store.TwilioCredentials(
-                    existing.accountSid(), existing.authToken(), existing.fromNumber(), enabled));
-        } else if (!sid.matches("AC[0-9a-fA-F]{32}") || token.isEmpty()
-                || !number.matches("\\+[1-9][0-9]{7,14}")) {
-            redirect.addFlashAttribute("toast",
-                    "Enter a valid Twilio Account SID, Auth Token, and E.164 sender number.");
-            return "redirect:/settings";
-        } else {
-            store.saveTwilioCredentials(new Store.TwilioCredentials(sid, token, number, enabled));
-        }
-
-        redirect.addFlashAttribute("toast", enabled
-                ? "Twilio connection settings saved. Live SMS is enabled."
-                : "Twilio credentials saved and disabled.");
-        return "redirect:/settings";
-    }
-
-    @PostMapping("/settings/twilio/disconnect")
-    public synchronized String disconnectTwilio(RedirectAttributes redirect) {
-        store.clearTwilioCredentials();
-        redirect.addFlashAttribute("toast", "Saved Twilio credentials removed.");
-        return "redirect:/settings";
     }
 
     @PostMapping("/settings")
@@ -1823,15 +1845,21 @@ public class DashboardController {
 
     @GetMapping("/finance/receipts/{fileName}")
     public org.springframework.http.ResponseEntity<byte[]> getReceipt(@PathVariable String fileName) throws Exception {
-        String type = fileName.endsWith(".png") ? "image/png" : "image/jpeg";
-        return documentResponse(store.readReceipt(fileName), type, fileName);
+        String type = fileName.endsWith(".pdf") ? "application/pdf" : fileName.endsWith(".png") ? "image/png" : "image/jpeg";
+        // Shown in the browser's own viewer (a new tab) rather than downloaded.
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Content-Disposition", "inline; filename=\"receipt-" + fileName + "\"")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Cache-Control", "no-store")
+                .contentType(org.springframework.http.MediaType.parseMediaType(type))
+                .body(store.readReceipt(fileName));
     }
 
     @PostMapping("/settings/reminders/send")
     public synchronized String sendReminderPreview(RedirectAttributes redirect) {
         int sent = smsService.sendReminderPreview();
         redirect.addFlashAttribute("toast", "Reminder preview dispatch complete: sent " + sent
-                + " messages. Remaining daily SMS allowance: " + store.getSmsRemainingToday() + ".");
+                + " messages. Remaining daily SMS allowance: " + store.getSmsRemainingToday() + "." + smsService.lastSendNote());
         return "redirect:/#smsReminders";
     }
 
@@ -2158,6 +2186,126 @@ public class DashboardController {
                                                   @RequestParam(defaultValue = "") String back, RedirectAttributes redirect) {
         redirect.addFlashAttribute("toast", store.removeChargePreset(presetId) ? "Saved charge removed." : "Saved charge not found.");
         return "redirect:" + ActivityController.safeBack(back, "/charges");
+    }
+
+    /** One member's payment plan: the schedule, its editor, and pause / resume / cancel. */
+    @GetMapping("/members/{id}/plan")
+    public String paymentPlan(@PathVariable String id, @RequestParam(defaultValue = "false") boolean edit,
+                              Model model, RedirectAttributes redirect) {
+        Member member = store.findMemberById(id).orElse(null);
+        if (member == null) {
+            redirect.addFlashAttribute("toast", "That member is no longer on the roster.");
+            return "redirect:/";
+        }
+        LocalDate today = LocalDate.now();
+        PaymentPlans.View plan = PaymentPlans.view(member, today);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (PaymentInstallment item : PaymentPlans.current(member)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", item.getId());
+            row.put("dueDate", item.getDueDate());
+            LocalDate due = parseDate(item.getDueDate());
+            row.put("dateText", due == null ? "No date" : due.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", java.util.Locale.US)));
+            row.put("description", item.getDescription());
+            row.put("amount", item.getAmount());
+            row.put("paidAmount", item.getPaidAmount());
+            row.put("remaining", item.getRemainingAmount());
+            row.put("paid", item.isPaid());
+            boolean overdue = PaymentPlans.isOverdue(member, item, today);
+            row.put("status", item.isPaid() ? "Paid" : plan.paused() && !overdue ? "On hold" : overdue ? "Overdue"
+                    : today.equals(due) ? "Due today" : Money.positive(item.getPaidAmount()) ? "Partly paid" : "Upcoming");
+            row.put("tone", item.isPaid() ? "badge-paid" : overdue ? "badge-delinquent" : plan.paused() ? "badge-neutral"
+                    : today.equals(due) ? "badge-warning" : "badge-plan");
+            row.put("paidText", String.join(" · ", PaymentPlans.entries(member, today).stream()
+                    .filter(entry -> entry.isPaid() && entry.installmentId().equals(item.getId())).map(PaymentPlans.Entry::paidText).distinct().toList()));
+            row.put("texted", TextQueueService.textedLabel(item.getLastRemindedAt(), ""));
+            rows.add(row);
+        }
+        model.addAttribute("member", member);
+        model.addAttribute("plan", plan);
+        model.addAttribute("rows", rows);
+        model.addAttribute("planVersion", PaymentPlans.version(member));
+        model.addAttribute("openEditor", edit || !plan.active());
+        model.addAttribute("maxInstallments", PaymentPlans.MAX_INSTALLMENTS);
+        model.addAttribute("ledgerHref", memberPageHref(store.getMembers(), member, null));
+        model.addAttribute("today", today.toString());
+        return "plan";
+    }
+
+    /** Saves the plan editor: a new plan, or the unpaid part of the current one. */
+    @PostMapping("/members/{id}/plan")
+    @ResponseBody
+    public synchronized org.springframework.http.ResponseEntity<Map<String, Object>> savePaymentPlan(
+            @PathVariable String id, @org.springframework.web.bind.annotation.RequestBody Store.PlanRequest request) {
+        return changeResponse(() -> store.savePaymentPlan(id, request), Map.of());
+    }
+
+    @PostMapping("/members/{id}/plan/pause")
+    public synchronized String pausePaymentPlan(@PathVariable String id, RedirectAttributes redirect) {
+        redirect.addFlashAttribute("toast", store.pausePaymentPlan(id, LocalDate.now()).message());
+        return "redirect:/members/" + id + "/plan";
+    }
+
+    @PostMapping("/members/{id}/plan/resume")
+    public synchronized String resumePaymentPlan(@PathVariable String id, RedirectAttributes redirect) {
+        redirect.addFlashAttribute("toast", store.resumePaymentPlan(id, LocalDate.now()).message());
+        return "redirect:/members/" + id + "/plan";
+    }
+
+    @PostMapping("/members/{id}/plan/cancel")
+    public synchronized String cancelPaymentPlan(@PathVariable String id, RedirectAttributes redirect) {
+        redirect.addFlashAttribute("toast", store.cancelPaymentPlan(id, LocalDate.now()).message());
+        return "redirect:/members/" + id + "/plan";
+    }
+
+    /**
+     * Marks one installment paid on {@code paidOn} (today when blank). When the money is already here as an imported
+     * deposit waiting to be matched, that deposit is matched to the installment instead, so it is counted once.
+     */
+    @PostMapping("/members/{id}/installments/{installmentId}/paid")
+    @ResponseBody
+    public synchronized org.springframework.http.ResponseEntity<Map<String, Object>> markInstallmentPaid(
+            @PathVariable String id, @PathVariable String installmentId, @RequestParam(defaultValue = "") String paidOn) {
+        LocalDate today = LocalDate.now();
+        return changeResponse(() -> {
+            FlowEntry deposit = store.waitingDeposit(id, installmentId).orElse(null);
+            if (deposit != null && store.confirmReconciliation(deposit.getId(), id, false, installmentId)) {
+                return new Store.ChangeResult(true, "Marked paid with the " + deposit.getSource() + " deposit that was waiting to be matched.");
+            }
+            return store.markInstallmentPaid(id, installmentId, paidOn.isBlank() ? today : parseDate(paidOn), today);
+        }, Map.of());
+    }
+
+    /**
+     * Changes the roster status (Member, Inactive or Alumni) from a status pill. A change that leaves money owed or a
+     * plan running comes back as {@code confirm} with the reason, and is saved once it is sent again confirmed.
+     */
+    @PostMapping("/members/{id}/status")
+    @ResponseBody
+    public synchronized org.springframework.http.ResponseEntity<Map<String, Object>> changeMemberStatus(
+            @PathVariable String id, @RequestParam String status, @RequestParam(defaultValue = "false") boolean confirmed) {
+        Member member = store.findMemberById(id).orElse(null);
+        String warning = member == null || confirmed ? null : store.statusChangeWarning(member, status);
+        if (warning != null) {
+            return org.springframework.http.ResponseEntity.ok(Map.of("ok", false, "confirm", true, "message", warning));
+        }
+        return changeResponse(() -> store.changeMembershipStatus(id, status), Map.of("status", status));
+    }
+
+    private org.springframework.http.ResponseEntity<Map<String, Object>> changeResponse(
+            java.util.function.Supplier<Store.ChangeResult> change, Map<String, Object> extra) {
+        Map<String, Object> body = new LinkedHashMap<>(extra);
+        try {
+            Store.ChangeResult result = change.get();
+            body.put("ok", result.ok());
+            body.put("message", result.message());
+            return org.springframework.http.ResponseEntity.status(result.ok() ? 200 : 400).body(body);
+        } catch (IllegalStateException e) {
+            org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("Unable to save the change", e);
+            body.put("ok", false);
+            body.put("message", "The change could not be saved, so nothing was changed. Check the application log.");
+            return org.springframework.http.ResponseEntity.status(500).body(body);
+        }
     }
 
     @PostMapping("/members/{id}/installments")

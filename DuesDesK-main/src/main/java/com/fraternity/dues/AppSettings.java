@@ -77,6 +77,12 @@ public class AppSettings {
     }
     public void setDashboardStats(java.util.List<String> dashboardStats) { this.dashboardStats = dashboardStats; }
 
+    /** The message the text queue starts from; blank means the built-in one. */
+    private String textQueueTemplate = "";
+    public String getTextQueueTemplate() {
+        return textQueueTemplate == null || textQueueTemplate.isBlank() ? TextQueueService.DEFAULT_TEMPLATE : textQueueTemplate;
+    }
+    public void setTextQueueTemplate(String textQueueTemplate) { this.textQueueTemplate = textQueueTemplate; }
     public String getSmsTemplate() { return smsTemplate; }
     public void setSmsTemplate(String smsTemplate) { this.smsTemplate = smsTemplate; }
     public boolean isAutoSendEnabled() { return autoSendEnabled; }

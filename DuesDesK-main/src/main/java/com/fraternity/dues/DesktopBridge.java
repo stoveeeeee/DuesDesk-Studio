@@ -30,13 +30,13 @@ public class DesktopBridge {
     }
 
     /**
-     * Opens a reimbursement receipt in the computer's image viewer. Following the link inside the WebView would
-     * replace the whole app with the image, and the desktop window has no back button.
+     * Opens a receipt in the computer's own image or PDF viewer. Following the link inside the WebView would replace
+     * the whole app with the image (and it can't show PDFs at all), and the desktop window has no back button.
      */
     public void openReceipt(String fileName) {
         try {
             byte[] bytes = store.readReceipt(fileName); // validates the name and that it lives in the receipts folder
-            java.nio.file.Path copy = Files.createTempFile("DuesDesk-receipt-", fileName.endsWith(".png") ? ".png" : ".jpg");
+            java.nio.file.Path copy = Files.createTempFile("DuesDesk-receipt-", fileName.substring(fileName.lastIndexOf('.')));
             Files.write(copy, bytes);
             copy.toFile().deleteOnExit();
             hostServices.showDocument(copy.toUri().toString());
@@ -74,7 +74,7 @@ public class DesktopBridge {
             } catch (Exception e) {
                 javafx.application.Platform.runLater(() -> show(Alert.AlertType.ERROR,
                         "No app on this computer opened the link" + ("sms".equals(scheme)
-                                ? ". On Windows, install Phone Link to send texts from your PC; you can also use Copy reminder." : ".")));
+                                ? ". On Windows, install Phone Link to send texts from your PC; you can also scan the QR code or use Copy Text." : ".")));
             }
         }, "duesdesk-open-link");
         opener.setDaemon(true);

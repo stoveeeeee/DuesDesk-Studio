@@ -25,10 +25,48 @@
         .day-number { display:inline-grid;place-items:center;min-width:1.7rem;height:2.1rem;padding:0 .45rem;border-radius:999px;font-weight:700;font-size:.85rem;font-variant-numeric:tabular-nums;color:var(--text-primary); }
         .calendar-legend { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; font-size:12px; color:var(--text-muted); }
         .payment-count { background:var(--status-success-bg);color:var(--status-success-text);border-radius:999px;font-size:.68rem;font-weight:700;padding:.18rem .42rem; }
-        .day-total { font-size:.68rem;color:var(--text-muted);font-variant-numeric:tabular-nums; }
-        .payment-count.out { background:var(--status-danger-bg);color:var(--status-danger-text); }
-        .day-total.out { color:var(--status-danger-text); }
-        .hide-in .flow-in, .hide-out .flow-out { display:none !important; }
+        /* A day's money, one line each: received, still to come, overdue, paid out */
+        .day-money { font-size:.68rem;line-height:1.35;color:var(--text-muted);font-variant-numeric:tabular-nums; }
+        .day-money strong { font-weight:700; }
+        .day-money.in strong { color:var(--status-success-text); }
+        .day-money.late strong, .day-money.out strong { color:var(--status-danger-text); }
+        .day-money.due strong { color:var(--text-secondary); }
+        .hide-in .flow-in, .hide-out .flow-out, .hide-plans .flow-plan { display:none !important; }
+        /* The filter bar. Anything but All shows payment plans alone, and .plan-only totals replace the day's own. */
+        body:not([data-plan-filter]) .plan-only, body[data-plan-filter] .not-plan { display:none !important; }
+        body[data-plan-filter="paid"] :is(.day-money.due, .day-money.late), body[data-plan-filter="scheduled"] :is(.day-money.in, .day-money.late),
+        body[data-plan-filter="overdue"] :is(.day-money.in, .day-money.due) { display:none !important; }
+        .plan-filter { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; margin-bottom:1rem; }
+        .plan-filter .filter-pill-group { flex-wrap:wrap; }
+        /* Payment plan installments: each one is its own link to that member's plan */
+        .day-cell { display:flex; flex-direction:column; }
+        .day-cell .day-link { height:auto; flex:1 1 auto; }
+        .plan-events { display:flex; flex-direction:column; gap:.2rem; margin-top:.35rem; }
+        .plan-event { display:flex; align-items:center; gap:.25rem; min-width:0; width:100%; padding:.12rem .45rem; border-radius:999px; font-family:inherit; font-size:.68rem; font-weight:600; line-height:1.5; text-align:left; border:1px solid transparent; cursor:pointer; }
+        .plan-event .bi { flex:0 0 auto; font-size:.9em; line-height:1; }
+        .plan-event[hidden], .plan-more[hidden] { display:none; }
+        /* Scheduled is an outline, money received and overdue are solid. White on these is readable in both themes. */
+        .status-pill.badge-plan-scheduled, .plan-event.badge-plan-scheduled { background:transparent; border-color:var(--border-strong); color:var(--text-muted); }
+        .status-pill.badge-plan-paid, .plan-event.badge-plan-paid { background:#047857; color:#FFFFFF; }
+        .status-pill.badge-plan-overdue, .plan-event.badge-plan-overdue { background:#B91C1C; color:#FFFFFF; }
+        .plan-event:hover { box-shadow:0 0 0 2px var(--focus-ring); }
+        /* The card that opens from a payment plan entry */
+        .plan-pop { position:fixed; z-index:1076; width:min(20rem, calc(100vw - 16px)); padding:1rem; background:var(--bg-elevated); border:1px solid var(--border-strong); box-shadow:var(--shadow-pop); }
+        .plan-pop[hidden], .plan-pop [hidden] { display:none !important; }
+        .plan-pop-name { font-weight:700; font-size:1rem; color:var(--text-primary); overflow-wrap:anywhere; }
+        .plan-pop dl { display:grid; grid-template-columns:auto 1fr; gap:.3rem .9rem; margin:.75rem 0; font-size:12.5px; }
+        .plan-pop dt { font-weight:500; color:var(--text-muted); }
+        .plan-pop dd { margin:0; text-align:right; color:var(--text-primary); font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+        .plan-pop-actions { display:grid; gap:.45rem; }
+        .plan-pop-actions .btn { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; }
+        .plan-pop-paid { display:grid; grid-template-columns:1fr auto; gap:.45rem; align-items:end; }
+        .plan-pop-error { margin:.6rem 0 0; font-size:12.5px; font-weight:600; color:var(--status-danger-text); }
+        .plan-event:focus-visible { outline:none; box-shadow:0 0 0 3px var(--focus-ring); }
+        .plan-event .who { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+        .plan-more { border:0; background:none; font-family:inherit; font-size:.68rem; font-weight:600; color:var(--text-muted); text-align:left; padding:0 0 0 .45rem; }
+        .plan-more:hover { color:var(--text-primary); }
+        button.plan-line { width:100%; border:0; background:none; color:inherit; font:inherit; text-align:left; }
+        button.who.plan-link { border:0; background:none; padding:0; font-family:inherit; text-align:left; text-decoration:underline; text-underline-offset:2px; }
         .flow-toggles { display:flex;gap:1rem;flex-wrap:wrap;align-items:center; }
         /* ---- Record a transaction: money in / money out switch ---- */
         .txn-direction { display:grid; grid-template-columns:1fr 1fr; gap:.25rem; padding:.25rem; background:var(--bg-subtle); border:1px solid var(--border-subtle); border-radius:999px; }
@@ -88,14 +126,16 @@
         #dayPeek .peek-dot { flex:0 0 7px; width:7px; height:7px; border-radius:50%; background:var(--text-muted); }
         #dayPeek .peek-row.is-in .peek-dot { background:var(--status-success-text); }
         #dayPeek .peek-row.is-out .peek-dot { background:var(--status-danger-text); }
+        #dayPeek .peek-row.is-plan .peek-dot { background:var(--status-info-text); }
         #dayPeek .peek-row.is-bill .peek-dot { background:var(--status-warning-text); }
         #dayPeek .peek-tag { flex:0 0 auto; font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; padding:.05rem .35rem; border-radius:999px; background:var(--status-warning-bg); color:var(--status-warning-text); }
+        #dayPeek .peek-row.is-plan .peek-tag:not(.is-overdue) { background:var(--status-info-bg); color:var(--status-info-text); }
         #dayPeek .peek-tag.is-overdue { background:var(--status-danger-bg); color:var(--status-danger-text); }
         #dayPeek .peek-list li { align-items:center; }
         #dayPeek .peek-list .amt { flex:0 0 auto; font-variant-numeric:tabular-nums; font-weight:600; }
         #dayPeek .peek-foot { justify-content:center; }
         .day-cell.is-peeking { border-color:var(--accent-soft-border);background:var(--bg-hover);box-shadow:0 0 0 3px var(--focus-ring); }
-        @media(max-width:575px) { .calendar-grid { gap:.2rem; }.day-cell { min-height:68px;padding:.25rem; }.day-link { min-height:58px; }.day-total { display:none; }.payment-count { font-size:.58rem;padding:.12rem .28rem; } }
+        @media(max-width:575px) { .calendar-grid { gap:.2rem; }.day-cell { min-height:68px;padding:.25rem; }.day-link { min-height:58px; }.day-money { font-size:.54rem;letter-spacing:-.02em; }.day-money .word { display:none; }.day-cell { padding:.15rem; }.plan-event .bi { display:none; }.plan-event { padding:.1rem .3rem;font-size:.6rem; } }
         @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms!important;transition-duration:.01ms!important; } }
     </style>
 <th:block th:replace="~{fragments :: navStyles}"></th:block>
@@ -109,7 +149,7 @@
         <div>
             <div class="page-eyebrow">Payment activity</div>
             <h2 class="page-title">Calendar &amp; Bills</h2>
-            <p class="page-lede">Hover a day for a quick look, then click the preview to see everything from that day. Use the switches to show or hide inflows and outflows. Set up recurring bills with reminders <a href="#billFormCard">beside the calendar</a>; your bills are listed at the bottom.</p>
+            <p class="page-lede">Hover a day for a quick look, then click the preview to see everything from that day. Click a name to mark an installment paid or text a reminder. Set up recurring bills with reminders <a href="#billFormCard">beside the calendar</a>; your bills are listed at the bottom.</p>
         </div>
         <div class="page-actions">
             <div class="flow-toggles glass px-3 py-2" role="group" aria-label="Show on calendar">
@@ -121,9 +161,15 @@
                     <input class="form-check-input" type="checkbox" role="switch" id="toggleOutflows" checked>
                     <label class="form-check-label small fw-semibold" for="toggleOutflows">Outflows</label>
                 </div>
+                <div class="form-check form-switch mb-0">
+                    <input class="form-check-input" type="checkbox" role="switch" id="togglePlans" checked>
+                    <label class="form-check-label small fw-semibold" for="togglePlans">Payment plans</label>
+                </div>
             </div>
             <span class="status-pill badge-paid has-dot flow-in tabular-nums"><span th:text="${monthPaymentCount}"></span>&nbsp;inflows this month</span>
             <span class="status-pill badge-delinquent has-dot flow-out tabular-nums" th:if="${monthOutflowCount > 0}"><span th:text="${monthOutflowCount}"></span>&nbsp;outflows this month</span>
+            <span class="status-pill badge-paid has-dot flow-plan tabular-nums" th:if="${monthPlanCollected != null and monthPlanCollected > 0}" th:text="'$' + ${#numbers.formatDecimal(monthPlanCollected, 1, 'COMMA', 2, 'POINT')} + ' in plan payments collected'"></span>
+            <span class="status-pill badge-plan has-dot flow-plan tabular-nums" th:if="${monthPlanTotal != null and monthPlanTotal > 0}" th:text="'$' + ${#numbers.formatDecimal(monthPlanTotal, 1, 'COMMA', 2, 'POINT')} + ' in plan payments expected'"></span>
         </div>
     </div>
     <!-- Bill reminders: bills due within their reminder window, plus manual bills that are overdue -->
@@ -195,6 +241,15 @@
                     <h3 class="h5 fw-bold mb-0" th:text="${monthLabel}"></h3>
                     <a class="icon-btn" th:href="@{/calendar(month=${nextMonth})}" aria-label="Next month" title="Next month" data-keep-scroll><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
                 </div>
+                <div class="plan-filter">
+                    <div class="filter-pill-group" role="group" aria-label="Filter the calendar" id="planFilter">
+                        <button type="button" class="filter-pill active" data-plan-filter="all" aria-pressed="true">All</button>
+                        <button type="button" class="filter-pill" data-plan-filter="plans" aria-pressed="false">Payment Plans <span class="seg-count"></span></button>
+                        <button type="button" class="filter-pill" data-plan-filter="paid" aria-pressed="false">Paid Only <span class="seg-count"></span></button>
+                        <button type="button" class="filter-pill" data-plan-filter="scheduled" aria-pressed="false">Scheduled Only <span class="seg-count"></span></button>
+                        <button type="button" class="filter-pill" data-plan-filter="overdue" aria-pressed="false">Overdue <span class="seg-count"></span></button>
+                    </div>
+                </div>
                 <div class="calendar-grid mb-2">
                     <div class="weekday">Sun</div><div class="weekday">Mon</div><div class="weekday">Tue</div>
                     <div class="weekday">Wed</div><div class="weekday">Thu</div><div class="weekday">Fri</div><div class="weekday">Sat</div>
@@ -205,22 +260,36 @@
                         <a th:if="${day.date != null}" class="day-link" th:href="@{/calendar(month=${month},date=${day.date})}"
                            th:attr="data-peek-key=${day.date}">
                             <span class="day-number" th:text="${#strings.substring(day.date, 8, 10)}"></span>
-                            <span th:if="${day.paymentCount > 0}" class="payment-count flow-in"
-                                  th:text="${day.paymentCount}" th:attr="aria-label=|${day.paymentCount} inflows|"></span>
-                            <span th:if="${day.paymentCount > 0}" class="day-total flow-in"
-                                  th:text="'+$' + ${#numbers.formatDecimal(day.total, 1, 'COMMA', 2, 'POINT')}"></span>
-                            <span th:if="${day.outflowCount > 0}" class="payment-count out flow-out"
-                                  th:text="${day.outflowCount}" th:attr="aria-label=|${day.outflowCount} outflows|"></span>
-                            <span th:if="${day.outflowCount > 0}" class="day-total out flow-out"
-                                  th:text="'-$' + ${#numbers.formatDecimal(day.outflowTotal, 1, 'COMMA', 2, 'POINT')}"></span>
-                            <span th:if="${day.billCount > 0}" class="bill-chip"
+                            <span th:if="${day.paymentCount > 0}" class="day-money in flow-in not-plan"
+                                  th:title="${day.paymentCount} + (${day.paymentCount == 1} ? ' inflow' : ' inflows')"><strong th:text="'+' + ${day.brief(day.total)}"></strong> <span class="word">collected</span></span>
+                            <th:block th:if="${!#lists.isEmpty(day.plans)}">
+                                <span th:if="${day.planCollected > 0}" class="day-money in plan-only"><strong th:text="'+' + ${day.brief(day.planCollected)}"></strong> <span class="word">collected</span></span>
+                                <span th:if="${day.planScheduled > 0}" class="day-money due flow-plan"><strong th:text="'+' + ${day.brief(day.planScheduled)}"></strong> <span class="word">scheduled</span></span>
+                                <span th:if="${day.planOverdue > 0}" class="day-money late flow-plan"><strong th:text="${day.brief(day.planOverdue)}"></strong> <span class="word">overdue</span></span>
+                            </th:block>
+                            <span th:if="${day.outflowCount > 0}" class="day-money out flow-out not-plan"
+                                  th:title="${day.outflowCount} + (${day.outflowCount == 1} ? ' outflow' : ' outflows')"><strong th:text="'-' + ${day.brief(day.outflowTotal)}"></strong> <span class="word">paid out</span></span>
+                            <span th:if="${day.billCount > 0}" class="bill-chip not-plan"
                                   th:attr="aria-label=${day.billCount} + (${day.billCount == 1} ? ' bill due' : ' bills due')">
                                 <i class="bi bi-receipt" aria-hidden="true"></i><span th:text="${day.billCount}"></span>
                             </span>
                         </a>
+                        <!-- Every plan entry; the script keeps three in view, or two and a "more" button that opens the day. -->
+                        <div class="plan-events flow-plan" th:if="${day.date != null and !#lists.isEmpty(day.plans)}" th:attr="data-plan-day=${day.date}">
+                            <button type="button" th:each="item, at : ${day.plans}" class="plan-event" th:classappend="'badge-plan-' + ${item.state}" aria-haspopup="dialog"
+                                    th:attr="data-plan-entry=${day.date} + ':' + ${at.index},data-state=${item.state},title=${item.name} + ': $' + ${#numbers.formatDecimal(item.amount, 1, 'COMMA', 2, 'POINT')} + ', ' + ${#strings.toLowerCase(item.position)} + ' (' + ${item.label} + '), ' + ${item.paid ? #strings.toLowerCase(item.paidText) : item.state}">
+                                <i class="bi" th:classappend="${item.paid} ? 'bi-check-lg' : (${item.state == 'overdue'} ? 'bi-exclamation-lg' : 'bi-clock')" aria-hidden="true"></i><span class="who" th:text="${item.name}"></span></button>
+                            <button type="button" class="plan-more" hidden></button>
+                        </div>
                     </div>
                 </div>
-                <div class="calendar-legend mt-3"><span><span class="payment-count me-1">1</span> inflows</span><span><span class="payment-count out me-1">1</span> outflows</span><span><span class="bill-chip me-1"><i class="bi bi-receipt" aria-hidden="true"></i>1</span> bills due</span><span>The amount below each count is the daily total.</span></div>
+                <div class="calendar-legend mt-3">
+                    <span class="d-inline-flex align-items-center gap-1 flow-plan">Payment plans:
+                        <span class="status-pill badge-plan-paid"><i class="bi bi-check-lg" aria-hidden="true"></i>Paid</span>
+                        <span class="status-pill badge-plan-scheduled"><i class="bi bi-clock" aria-hidden="true"></i>Scheduled</span>
+                        <span class="status-pill badge-plan-overdue"><i class="bi bi-exclamation-lg" aria-hidden="true"></i>Overdue</span></span>
+                    <span><span class="bill-chip me-1"><i class="bi bi-receipt" aria-hidden="true"></i>1</span> bills due</span>
+                    <span>Scheduled and overdue amounts are not in the collected total until they are paid.</span></div>
             </div>
         </section>
         <aside class="col-12 col-xl-4">
@@ -245,9 +314,20 @@
                 <div id="selectedDayContent" class="hover-expand-card__content" aria-hidden="true" inert>
                   <div class="hover-expand-card__inner">
                     <div class="hover-expand-card__body">
-                <div th:if="${#lists.isEmpty(selectedPayments) and #lists.isEmpty(billSelectedDay)}" class="text-center text-muted py-4">
+                <div th:if="${#lists.isEmpty(selectedPayments) and #lists.isEmpty(billSelectedDay) and (planSelectedDay == null or #lists.isEmpty(planSelectedDay))}" class="text-center text-muted py-4">
                     <i class="bi bi-receipt fs-3 d-block mb-2"></i>No transactions on this day.
                 </div>
+                <button type="button" th:each="due : ${planSelectedDay}" class="list-row px-0 plan-line flow-plan" aria-haspopup="dialog"
+                        th:attr="data-plan-installment=${due.installmentId},data-plan-date=${due.date},data-state=${due.state}">
+                    <span class="row-id">
+                        <span class="avatar" aria-hidden="true"><i class="bi bi-arrow-repeat"></i></span>
+                        <span class="min-w-0">
+                            <span class="row-title d-block" th:text="${due.name}"></span>
+                            <span class="small text-muted d-block" th:text="(${due.paid} ? ${due.paidText} : (${due.state == 'overdue'} ? 'Overdue' : 'Scheduled')) + ' · ' + ${due.position} + ' · ' + ${due.label}"></span>
+                        </span>
+                    </span>
+                    <span class="amt" th:text="'$' + ${#numbers.formatDecimal(due.amount, 1, 'COMMA', 2, 'POINT')}"></span>
+                </button>
                 <div th:each="due : ${billSelectedDay}" class="list-row px-0">
                     <div class="row-id">
                         <span class="avatar tone-amber" aria-hidden="true"><i class="bi bi-receipt"></i></span>
@@ -267,7 +347,7 @@
                         <span class="avatar" aria-hidden="true" th:classappend="${entry.payment.amount < 0} ? 'tone-rose' : 'tone-emerald'"><i class="bi" th:classappend="${entry.payment.amount < 0} ? 'bi-arrow-up-right' : 'bi-arrow-down-left'"></i></span>
                         <div class="min-w-0">
                             <div class="row-title text-truncate" th:text="${entry.memberName}"></div>
-                            <div class="row-meta" th:text="${entry.payment.description} ?: 'Payment received'"></div>
+                            <div class="row-meta" th:text="(${entry.payment.description} ?: 'Payment received') + (${#strings.isEmpty(entry.planText) or #strings.contains(entry.payment.description, 'nstallment')} ? '' : ' · ' + ${entry.planText})"></div>
                         </div>
                     </div>
                     <span class="amt" th:classappend="${entry.payment.amount < 0} ? 'out' : 'in'"
@@ -498,6 +578,31 @@
     </div>
 </section>
 
+<!-- One payment plan entry: what it is, and what to do about it -->
+<div class="plan-pop" id="planPop" role="dialog" aria-labelledby="planPopName" hidden>
+    <div class="d-flex align-items-start gap-2">
+        <div class="min-w-0"><div class="plan-pop-name" id="planPopName"></div><div class="small text-muted" id="planPopLabel"></div></div>
+        <button type="button" class="btn-close ms-auto" id="planPopClose" aria-label="Close"></button>
+    </div>
+    <dl>
+        <dt>Status</dt><dd><span class="status-pill" id="planPopState"></span></dd>
+        <dt>Progress</dt><dd id="planPopPosition"></dd>
+        <dt>Amount</dt><dd id="planPopAmount"></dd>
+        <dt>Due</dt><dd id="planPopDue"></dd>
+    </dl>
+    <p class="small text-muted mb-2" id="planPopTexted"></p>
+    <div class="plan-pop-actions">
+        <div class="plan-pop-paid" id="planPopPaid">
+            <div><label class="form-label-fintech" for="planPopDate">Paid on</label>
+                <input type="date" class="form-control form-control-sm" id="planPopDate" th:value="${today}" th:max="${today}"></div>
+            <button type="button" class="btn btn-fintech-primary btn-sm" id="planPopMark">Mark Paid</button>
+        </div>
+        <button type="button" class="btn btn-fintech-outline btn-sm" id="planPopText"><i class="bi bi-chat-dots" aria-hidden="true"></i><span>Send Text Reminder</span></button>
+        <a class="btn btn-fintech-outline btn-sm" id="planPopPlan" href="#"><i class="bi bi-calendar-check" aria-hidden="true"></i><span>View Member Plan</span></a>
+    </div>
+    <p class="plan-pop-error" id="planPopError" role="alert" hidden></p>
+</div>
+
 <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 <script>
     document.querySelectorAll('[data-auto-dismiss]').forEach(function (el) {
@@ -509,18 +614,56 @@
     });
 </script>
 <script th:replace="~{fragments :: themeScript}"></script>
+<th:block th:replace="~{text-queue :: drawer}"></th:block>
 <script>
     (function () {
         var inBox = document.getElementById('toggleInflows');
         var outBox = document.getElementById('toggleOutflows');
+        var planBox = document.getElementById('togglePlans');
         function load(key) { try { return localStorage.getItem(key) !== '0'; } catch (e) { return true; } }
         function save(key, on) { try { localStorage.setItem(key, on ? '1' : '0'); } catch (e) { /* not persisted */ } }
         function apply() {
             document.body.classList.toggle('hide-in', !inBox.checked);
             document.body.classList.toggle('hide-out', !outBox.checked);
+            document.body.classList.toggle('hide-plans', !planBox.checked);
         }
+        // The filter bar lasts until DuesDesk is closed, so it carries over from month to month.
+        var bar = document.getElementById('planFilter');
+        function setFilter(name) {
+            if (name === 'all') delete document.body.dataset.planFilter; else document.body.dataset.planFilter = name;
+            bar.querySelectorAll('[data-plan-filter]').forEach(function (pill) {
+                var on = pill.dataset.planFilter === name;
+                pill.classList.toggle('active', on);
+                pill.setAttribute('aria-pressed', String(on));
+            });
+            document.querySelectorAll('[data-plan-day]').forEach(function (day) {
+                var fits = Array.prototype.filter.call(day.querySelectorAll('.plan-event'), function (pill) {
+                    pill.hidden = true;
+                    return name === 'all' || name === 'plans' || pill.dataset.state === name;
+                });
+                var room = fits.length > 3 ? 2 : 3, more = day.querySelector('.plan-more');
+                fits.slice(0, room).forEach(function (pill) { pill.hidden = false; });
+                more.hidden = fits.length <= room;
+                more.textContent = '+' + (fits.length - room) + ' more';
+            });
+            try { sessionStorage.setItem('calendarPlanFilter', name); } catch (e) { /* not kept */ }
+        }
+        bar.querySelectorAll('[data-plan-filter]').forEach(function (pill) {
+            var name = pill.dataset.planFilter, count = pill.querySelector('.seg-count');
+            if (count) count.textContent = document.querySelectorAll('.plan-event' + (name === 'plans' ? '' : '[data-state="' + name + '"]')).length;
+            pill.addEventListener('click', function () {
+                if (name !== 'all' && !planBox.checked) { planBox.checked = true; save('calendarPlans', true); apply(); }
+                setFilter(name);
+                document.dispatchEvent(new Event('duesdesk:plan-filter'));
+            });
+        });
+        var kept = 'all';
+        try { kept = sessionStorage.getItem('calendarPlanFilter') || 'all'; } catch (e) { /* All */ }
+        setFilter(bar.querySelector('[data-plan-filter="' + kept + '"]') ? kept : 'all');
         inBox.checked = load('calendarInflows');
         outBox.checked = load('calendarOutflows');
+        planBox.checked = load('calendarPlans');
+        planBox.addEventListener('change', function () { save('calendarPlans', planBox.checked); apply(); });
         inBox.addEventListener('change', function () { save('calendarInflows', inBox.checked); apply(); });
         outBox.addEventListener('change', function () { save('calendarOutflows', outBox.checked); apply(); });
         apply();
@@ -649,6 +792,19 @@
         var details = /*[[${dayDetails}]]*/ {};
         // Recurring bills still waiting to be paid, by day: {id, name, amount, mode, overdue}.
         var billsDue = /*[[${billDetails}]]*/ {};
+        // Payment plan entries by day: {memberId, installmentId, name, state, amount, label, position, dueText, paidText, counted, ...}.
+        // Money received ("counted") is already one of the day's transactions, so the lists here show only the others.
+        var plansDue = /*[[${planDetails}]]*/ {};
+        var planBox = document.getElementById('togglePlans');
+        function filter() { return document.body.dataset.planFilter || 'all'; }
+        function plansOn(iso) {
+            var only = filter();
+            return planBox.checked ? (plansDue[iso] || []).filter(function (p) {
+                return !p.counted && (only === 'all' || only === 'plans' || p.state === only);
+            }) : [];
+        }
+        function billsOn(iso) { return filter() === 'all' ? billsDue[iso] || [] : []; }
+        function stateText(p) { return p.state === 'paid' ? p.paidText : p.state === 'overdue' ? 'Overdue' : 'Scheduled'; }
         var month = /*[[${month}]]*/ '';
         var peek = document.getElementById('dayPeek');
         var fullTitle = document.getElementById('dayFullTitle');
@@ -685,6 +841,12 @@
         // One day's activity, filtered by the Inflows/Outflows switches.
         function summarize(iso) {
             var all = details[iso] || [];
+            // With a payment plan filter on, a payment counts for the part that went toward installments.
+            if (filter() !== 'all') {
+                all = filter() === 'plans' || filter() === 'paid' ? all.filter(function (e) { return e.plan > 0; }).map(function (e) {
+                    return Object.assign({}, e, { amount: e.plan });
+                }) : [];
+            }
             var inflows = all.filter(function (e) { return e.amount >= 0; });
             var outflows = all.filter(function (e) { return e.amount < 0; });
             function sum(list) { return list.reduce(function (t, e) { return t + e.amount; }, 0); }
@@ -701,23 +863,31 @@
             peek.textContent = '';
             var head = node('div', 'peek-head');
             head.appendChild(node('span', 'peek-title', shortDate(iso)));
-            var dueCount = (billsDue[iso] || []).length;
-            head.appendChild(node('span', 'peek-count', plural(s.visible.length, 'transaction') + (dueCount ? ' · ' + plural(dueCount, 'bill') : '')));
+            var dueCount = billsOn(iso).length;
+            var plans = plansOn(iso);
+            head.appendChild(node('span', 'peek-count', plural(s.visible.length, 'transaction') + (dueCount ? ' · ' + plural(dueCount, 'bill') : '')
+                + (plans.length ? ' · ' + plural(plans.length, 'installment') : '')));
             peek.appendChild(head);
 
             var totals = node('div', 'peek-totals');
             if (s.showIn && s.inflows.length) totals.appendChild(node('span', 'flow-chip in', signed(s.inTotal) + ' in'));
             if (s.showOut && s.outflows.length) totals.appendChild(node('span', 'flow-chip out', signed(s.outTotal) + ' out'));
+            ['scheduled', 'overdue'].forEach(function (state) {
+                var sum = plans.reduce(function (t, p) { return p.state === state ? t + p.amount : t; }, 0);
+                if (sum) totals.appendChild(node('span', 'flow-chip ' + (state === 'overdue' ? 'out' : 'net'), money.format(sum) + ' ' + state));
+            });
             if (totals.childNodes.length) peek.appendChild(totals);
 
             // Transactions and bills due share one list, biggest amounts first, and the peek stops at a handful of rows
             // so it stays compact: the rest are summed up in one "+ N more" line (a lone leftover just gets its row).
-            var due = billsDue[iso] || [];
+            var due = billsOn(iso);
             var rows = s.visible.map(function (e) {
                 var detail = e.description && !/^payment( received)?$/i.test(e.description.trim()) ? e.description : '';
                 return { label: detail || e.name || 'Transaction', amount: e.amount, kind: e.amount < 0 ? 'out' : 'in', size: Math.abs(e.amount) };
             }).concat(due.map(function (b) {
                 return { label: b.name, amount: b.amount, kind: 'bill', tag: b.overdue ? 'Overdue' : 'Bill', size: b.amount };
+            })).concat(plans.map(function (p) {
+                return { label: p.name, amount: p.amount, kind: 'plan', tag: p.state === 'overdue' ? 'Overdue' : p.state === 'paid' ? 'Paid' : 'Plan', size: p.amount };
             })).sort(function (a, b) { return b.size - a.size; });
             var limit = rows.length === PEEK_ROWS + 1 ? rows.length : PEEK_ROWS;
             var shown = rows.slice(0, limit);
@@ -730,7 +900,7 @@
                     who.appendChild(node('span', 'peek-label', row.label));
                     if (row.tag) who.appendChild(node('span', 'peek-tag' + (row.tag === 'Overdue' ? ' is-overdue' : ''), row.tag));
                     li.appendChild(who);
-                    li.appendChild(node('span', 'amt ' + (row.kind === 'bill' ? '' : row.kind), row.kind === 'bill' ? money.format(row.amount) : signed(row.amount)));
+                    li.appendChild(node('span', 'amt ' + (row.tag ? '' : row.kind), row.tag ? money.format(row.amount) : signed(row.amount)));
                     list.appendChild(li);
                 });
                 peek.appendChild(list);
@@ -743,11 +913,22 @@
             peek.setAttribute('aria-label', 'Open full details for ' + longDate(iso));
         }
 
+        /** A member's name that opens the card for their installment. */
+        function planLink(name, installmentId, state) {
+            var link = node('button', 'who plan-link', name);
+            link.type = 'button';
+            link.dataset.planInstallment = installmentId;
+            link.dataset.planDate = panelDay;
+            link.dataset.state = state;
+            return link;
+        }
+
+        var panelDay = '';
         function entryRow(e) {
             var li = node('li');
             var left = node('div', 'min-w-0');
-            left.appendChild(node('div', 'who', e.name || 'Transaction'));
-            var meta = [e.description, sourceLabel(e.source)].filter(Boolean).join(' · ');
+            left.appendChild(e.installmentId ? planLink(e.name, e.installmentId, 'paid') : node('div', 'who', e.name || 'Transaction'));
+            var meta = [e.description, /nstallment/.test(e.description) ? '' : e.position, sourceLabel(e.source)].filter(Boolean).join(' · ');
             if (meta) left.appendChild(node('div', 'what', meta));
             li.appendChild(left);
             li.appendChild(node('span', 'amt ' + (e.amount < 0 ? 'out' : 'in'), signed(e.amount)));
@@ -788,13 +969,16 @@
         }
 
         function renderPanel(iso) {
+            panelDay = iso;
             var s = summarize(iso);
             fullTitle.textContent = longDate(iso);
             var hidden = s.all.length - s.visible.length;
-            var dueCount = (billsDue[iso] || []).length;
+            var dueCount = billsOn(iso).length;
             fullSub.textContent = (!s.all.length ? 'No transactions recorded on this day'
                 : plural(s.visible.length, 'transaction') + (hidden ? ' shown of ' + s.all.length : ''))
-                + (dueCount ? ' · ' + plural(dueCount, 'bill') + ' due' : '');
+                + (dueCount ? ' · ' + plural(dueCount, 'bill') + ' due' : '')
+                + (plansOn(iso).length ? ' · ' + plural(plansOn(iso).length, 'plan installment') : '')
+                + (filter() === 'all' ? '' : ' · filtered');
             fullBody.textContent = '';
 
             if (!s.showIn && s.inflows.length) fullBody.appendChild(filterNote(plural(s.inflows.length, 'inflow') + ' hidden by your calendar filter.', 'Show inflows', inBox));
@@ -808,13 +992,41 @@
                 fullBody.appendChild(totals);
             }
 
-            var cols = node('div', 'expand-cols');
+            var only = filter(), cols = node('div', 'expand-cols');
+            if (only !== 'all') {
+                if (s.visible.length) cols.appendChild(column('Plan payments received', s.inflows, s.inTotal, 'in', ''));
+                if (cols.childNodes.length) fullBody.appendChild(cols);
+                else if (!plansOn(iso).length) fullBody.appendChild(node('div', 'expand-empty', 'Nothing on this day matches the filter.'));
+            } else {
             if (s.showIn) cols.appendChild(column('Money in', s.inflows, s.inTotal, 'in', 'No inflows on this day.'));
             if (s.showOut) cols.appendChild(column('Money out', s.outflows, s.outTotal, 'out', 'No outflows on this day.'));
             if (cols.childNodes.length) fullBody.appendChild(cols);
             else fullBody.appendChild(node('div', 'expand-empty', 'Inflows and outflows are both switched off.'));
+            }
 
-            var due = billsDue[iso] || [];
+            var plans = plansOn(iso);
+            if (plans.length) {
+                var planCol = node('section', 'expand-col mt-4');
+                var ph = node('h3');
+                ph.appendChild(node('span', null, 'Payment plan installments (' + plans.length + ')'));
+                var owed = plans.reduce(function (t, p) { return p.state === 'paid' ? t : t + p.amount; }, 0);
+                if (owed) ph.appendChild(node('span', 'amt', money.format(owed) + ' still to come'));
+                planCol.appendChild(ph);
+                var planUl = node('ul', 'expand-list');
+                plans.forEach(function (p) {
+                    var li = node('li');
+                    var left = node('div', 'min-w-0');
+                    left.appendChild(planLink(p.name, p.installmentId, p.state));
+                    left.appendChild(node('div', 'what', [stateText(p), p.position, p.label, p.description].filter(Boolean).join(' · ')));
+                    li.appendChild(left);
+                    li.appendChild(node('span', 'amt', money.format(p.amount)));
+                    planUl.appendChild(li);
+                });
+                planCol.appendChild(planUl);
+                fullBody.appendChild(planCol);
+            }
+
+            var due = billsOn(iso);
             if (due.length) {
                 var billCol = node('section', 'expand-col mt-4');
                 var bh = node('h3');
@@ -847,7 +1059,7 @@
             hoverTarget: function (link) { return link.closest('.day-cell'); },
             anchor: function (link) { return link.closest('.day-cell'); },
             onAnchor: function (cell, on) { cell.classList.toggle('is-peeking', on); },
-            hasPreview: function (iso) { return Boolean(details[iso] || billsDue[iso]); },
+            hasPreview: function (iso) { return popover.hidden && Boolean(summarize(iso).all.length || billsOn(iso).length || plansOn(iso).length); },
             renderPeek: renderPeek,
             renderPanel: renderPanel,
             returnRect: function (iso) { var cell = cellFor(iso); return cell ? cell.getBoundingClientRect() : null; }
@@ -862,7 +1074,117 @@
                 }
             });
         });
-        [inBox, outBox].forEach(function (box) { box.addEventListener('change', view.refresh); });
+        [inBox, outBox, planBox].forEach(function (box) { box.addEventListener('change', view.refresh); });
+        document.addEventListener('duesdesk:plan-filter', view.refresh);
+        document.querySelectorAll('.plan-more').forEach(function (more) {
+            more.addEventListener('click', function () {
+                var cell = more.closest('.day-cell');
+                view.open(more.closest('[data-plan-day]').dataset.planDay, cell, more);
+            });
+        });
+
+        // The card for one payment plan entry, opened from a name on the calendar or in either day list.
+        var popover = document.getElementById('planPop'), shown = null, popTrigger = null;
+        var mark = document.getElementById('planPopMark'), error = document.getElementById('planPopError'), paidOn = document.getElementById('planPopDate');
+        var TONES = { paid: 'badge-plan-paid', scheduled: 'badge-plan-scheduled', overdue: 'badge-plan-overdue' };
+        function put(id, text) { document.getElementById(id).textContent = text; }
+        function closePop(refocus) {
+            if (popover.hidden) return;
+            popover.hidden = true;
+            shown = null;
+            if (refocus && popTrigger && document.contains(popTrigger)) popTrigger.focus({ preventScroll: true });
+        }
+        function placePop() {
+            if (popover.hidden || !popTrigger) return;
+            var r = popTrigger.getBoundingClientRect(), w = popover.offsetWidth, h = popover.offsetHeight, vh = window.innerHeight;
+            var top = r.bottom + 6 + h <= vh - 8 ? r.bottom + 6 : r.top - 6 - h;
+            popover.style.top = Math.max(8, Math.min(top, vh - h - 8)) + 'px';
+            popover.style.left = Math.max(8, Math.min(r.left, document.documentElement.clientWidth - w - 8)) + 'px';
+        }
+        function openPop(item, trigger) {
+            view.hidePeek();
+            shown = item;
+            popTrigger = trigger;
+            put('planPopName', item.name);
+            put('planPopLabel', item.label);
+            put('planPopPosition', item.position);
+            put('planPopAmount', money.format(item.amount));
+            put('planPopDue', item.dueText);
+            var state = document.getElementById('planPopState');
+            state.className = 'status-pill ' + TONES[item.state];
+            state.textContent = item.state === 'paid' ? item.paidText : item.state === 'overdue' ? 'Overdue' : 'Scheduled';
+            var texted = document.getElementById('planPopTexted');
+            texted.dataset.textedInstallment = item.installmentId;
+            texted.textContent = item.texted;
+            texted.hidden = !item.texted;
+            document.getElementById('planPopPaid').hidden = document.getElementById('planPopText').hidden = item.state === 'paid';
+            document.getElementById('planPopPlan').href = item.href;
+            error.hidden = true;
+            mark.disabled = false;
+            popover.hidden = false;
+            placePop();
+            (item.state === 'paid' ? document.getElementById('planPopPlan') : mark).focus({ preventScroll: true });
+        }
+        document.addEventListener('click', function (event) {
+            var pill = event.target.closest('[data-plan-entry], [data-plan-installment]');
+            if (pill) {
+                var item;
+                if (pill.dataset.planEntry) {
+                    var key = pill.dataset.planEntry.split(':');
+                    item = plansDue[key[0]][Number(key[1])];
+                } else {
+                    item = (plansDue[pill.dataset.planDate] || []).filter(function (p) { return p.installmentId === pill.dataset.planInstallment && p.state === pill.dataset.state; })[0];
+                }
+                if (item && item === shown && pill === popTrigger) closePop(true);
+                else if (item) openPop(item, pill);
+            } else if (!popover.hidden && event.target.isConnected && !popover.contains(event.target) && !event.target.closest('.dp-popup, .text-queue')) {
+                closePop(false);
+            }
+        });
+        window.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape' || popover.hidden || document.querySelector('.dp-popup:not(.is-closing)')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closePop(true);
+        }, true);
+        window.addEventListener('scroll', placePop, true);
+        window.addEventListener('resize', placePop);
+        document.getElementById('planPopClose').addEventListener('click', function () { closePop(true); });
+        document.getElementById('planPopText').addEventListener('click', function () {
+            var item = shown, trigger = popTrigger;
+            closePop(false);
+            view.close();
+            window.duesDeskTextQueue.open({ memberIds: [item.memberId], installmentId: item.installmentId }, trigger);
+        });
+        document.addEventListener('duesdesk:texted', function (event) {
+            Object.keys(plansDue).forEach(function (day) {
+                plansDue[day].forEach(function (p) { if (event.detail.installmentIds.indexOf(p.installmentId) !== -1) p.texted = event.detail.label; });
+            });
+        });
+        mark.addEventListener('click', function () {
+            mark.disabled = true;
+            error.hidden = true;
+            fetch('/members/' + encodeURIComponent(shown.memberId) + '/installments/' + encodeURIComponent(shown.installmentId) + '/paid', {
+                method: 'POST', headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ paidOn: paidOn.value }).toString()
+            }).then(function (response) { return response.json(); }).catch(function () { return { ok: false }; }).then(function (result) {
+                if (!result.ok) {
+                    mark.disabled = false;
+                    error.textContent = result.message || 'The payment could not be saved. Check that DuesDesk is still running, then try again.';
+                    error.hidden = false;
+                    placePop();
+                    return;
+                }
+                // The page is drawn again from the saved data, so the entry, the day totals and the month totals all move together.
+                try { sessionStorage.setItem('duesdesk:calendar-toast', result.message); } catch (e) { /* the calendar shows it */ }
+                if (window.duesDeskRememberScroll) window.duesDeskRememberScroll();
+                window.location.reload();
+            });
+        });
+        try {
+            var toast = sessionStorage.getItem('duesdesk:calendar-toast');
+            if (toast) { sessionStorage.removeItem('duesdesk:calendar-toast'); window.duesDeskToast(toast); }
+        } catch (e) { /* nothing to show */ }
     })();
 </script>
 </body>

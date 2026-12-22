@@ -82,8 +82,7 @@ public class FinancialOverviewService {
     private static double scheduledDuesBetween(List<Member> members, LocalDate from, LocalDate through) {
         double total = 0;
         for (Member member : members) {
-            if (member.getInstallments() == null) continue;
-            for (PaymentInstallment installment : member.getInstallments()) {
+            for (PaymentInstallment installment : PaymentPlans.collectible(member)) {
                 LocalDate due = parseDate(installment.getDueDate());
                 if (due != null && !due.isBefore(from) && !due.isAfter(through)) {
                     total += installment.getRemainingAmount();

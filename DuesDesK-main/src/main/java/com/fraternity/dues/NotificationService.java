@@ -96,9 +96,11 @@ public class NotificationService {
     private Optional<Alert> installmentAlert(LocalDate today) {
         List<String> due = new ArrayList<>();
         double total = 0;
+        String href = "/";
         for (Member member : store.getMembers()) {
-            for (PaymentInstallment installment : member.getInstallments() == null ? List.<PaymentInstallment>of() : member.getInstallments()) {
-                if (installment.isPaid() || !today.toString().equals(installment.getDueDate())) continue;
+            for (PaymentInstallment installment : PaymentPlans.collectible(member)) {
+                if (!today.toString().equals(installment.getDueDate())) continue;
+                href = due.isEmpty() ? "/members/" + member.getId() + "/plan" : "/calendar?date=" + today;
                 due.add(member.getName() + " " + ExecutivePdf.money(installment.getRemainingAmount()));
                 total += installment.getRemainingAmount();
             }
@@ -107,7 +109,7 @@ public class NotificationService {
         String list = String.join(", ", due.subList(0, Math.min(3, due.size()))) + (due.size() > 3 ? " and " + (due.size() - 3) + " more" : "");
         return Optional.of(new Alert("installments:" + today, "installment",
                 due.size() == 1 ? "1 installment is due today" : due.size() + " installments are due today",
-                list + " (" + ExecutivePdf.money(total) + " in all).", "/#duesLedgerView", "info"));
+                list + " (" + ExecutivePdf.money(total) + " in all).", href, "info"));
     }
 
     private List<Alert> billAlerts(AppSettings settings, LocalDate today) {
