@@ -1,5 +1,5 @@
 import { json, MAX_SNAPSHOT_BYTES, readBody, requireDesktop, requirePhone, route, withSession } from "@/lib/sync/http";
-import { readState, saveSnapshot } from "@/lib/sync/store";
+import { forgetDesktop, readState, saveSnapshot } from "@/lib/sync/store";
 import { readSnapshot } from "@/lib/sync/validate";
 
 /** Desktop: replaces the chapter's snapshot. */
@@ -18,4 +18,11 @@ export const GET = route(async (request) => {
   }
   const { syncId, token } = await requirePhone(request);
   return withSession(json(await readState(syncId)), token);
+});
+
+/** Desktop: phone access was turned off. Unlinks every phone and deletes everything kept for this chapter. */
+export const DELETE = route(async (request) => {
+  const { syncId } = await requireDesktop(request);
+  await forgetDesktop(syncId);
+  return json({ deleted: true });
 });

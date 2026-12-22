@@ -3296,6 +3296,41 @@ public class Store {
                 : ChangeResult.refused("The payment could not be recorded.");
     }
 
+    /**
+     * Marks one installment paid. When the money is already here as an imported deposit waiting to be matched, that
+     * deposit is matched to the installment instead, so it is counted once.
+     */
+    public synchronized ChangeResult settleInstallment(String memberId, String installmentId, LocalDate paidOn, LocalDate today) {
+        FlowEntry deposit = waitingDeposit(memberId, installmentId).orElse(null);
+        if (deposit != null && confirmReconciliation(deposit.getId(), memberId, false, installmentId)) {
+            return new ChangeResult(true, "Marked paid with the " + deposit.getSource() + " deposit that was waiting to be matched.");
+        }
+        return markInstallmentPaid(memberId, installmentId, paidOn, today);
+    }
+
+    /** Keeps a note about a member in the change history. */
+    public synchronized ChangeResult addMemberNote(String memberId, String text) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        if (member == null) return ChangeResult.refused("Member not found.");
+        if (text == null || text.isBlank()) return ChangeResult.refused("The note is empty.");
+        ActivityEntry note = new ActivityEntry();
+        note.setId(UUID.randomUUID().toString());
+        note.setBatchId(UUID.randomUUID().toString());
+        note.setAt(java.time.LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString());
+        note.setSource(activitySource());
+        note.setCategory("Members");
+        note.setAction(ActivityEntry.ADDED);
+        note.setEntityType("Note");
+        note.setEntityLabel(member.getName());
+        note.setMemberId(memberId);
+        note.setMemberName(member.getName());
+        note.setSummary("Note about " + member.getName() + ": " + text.strip());
+        data.activityLog.add(note);
+        saveOrRollback(() -> data.activityLog.removeIf(entry -> entry == note));
+        return new ChangeResult(true, "Note about " + member.getName() + ": " + text.strip());
+    }
+
     private static PaymentInstallment findInstallment(Member member, String installmentId) {
         return member.getInstallments() == null ? null : member.getInstallments().stream()
                 .filter(item -> item.getId().equals(installmentId)).findFirst().orElse(null);

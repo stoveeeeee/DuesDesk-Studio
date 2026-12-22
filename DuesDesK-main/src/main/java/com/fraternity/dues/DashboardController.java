@@ -2268,21 +2268,14 @@ public class DashboardController {
     }
 
     /**
-     * Marks one installment paid on {@code paidOn} (today when blank). When the money is already here as an imported
-     * deposit waiting to be matched, that deposit is matched to the installment instead, so it is counted once.
+     * Marks one installment paid on {@code paidOn} (today when blank).
      */
     @PostMapping("/members/{id}/installments/{installmentId}/paid")
     @ResponseBody
     public synchronized org.springframework.http.ResponseEntity<Map<String, Object>> markInstallmentPaid(
             @PathVariable String id, @PathVariable String installmentId, @RequestParam(defaultValue = "") String paidOn) {
         LocalDate today = LocalDate.now();
-        return changeResponse(() -> {
-            FlowEntry deposit = store.waitingDeposit(id, installmentId).orElse(null);
-            if (deposit != null && store.confirmReconciliation(deposit.getId(), id, false, installmentId)) {
-                return new Store.ChangeResult(true, "Marked paid with the " + deposit.getSource() + " deposit that was waiting to be matched.");
-            }
-            return store.markInstallmentPaid(id, installmentId, paidOn.isBlank() ? today : parseDate(paidOn), today);
-        }, Map.of());
+        return changeResponse(() -> store.settleInstallment(id, installmentId, paidOn.isBlank() ? today : parseDate(paidOn), today), Map.of());
     }
 
     /**

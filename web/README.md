@@ -2,7 +2,7 @@
 
 The phone page at `/mobile` and the sync service at `/api/sync`, written as Next.js 15 routes for the duesdeskapp.com website. A treasurer opens the page on any phone, types a 6-digit code (or scans a QR code) from DuesDesk on the laptop, and sees the chapter's last sync even when the laptop is closed. There are no accounts.
 
-**The desktop app does not talk to this yet.** Until it does, the page has nothing to link to.
+The desktop side is `MobileSyncService` in `DuesDesK-main`, under Settings, Phone access.
 
 ## Add it to the website
 
@@ -26,9 +26,11 @@ X-DuesDesk-Sync-Id: <syncId>           a UUID
 | --- | --- | --- | --- |
 | `PUT /api/sync/snapshot` | desktop | a snapshot, up to 1 MB | `{updatedAt}` |
 | `GET /api/sync/snapshot` | phone, desktop | | `{snapshot, actions}` |
+| `DELETE /api/sync/snapshot` | desktop | | `{deleted}`: unlinks every phone and deletes everything kept for the chapter |
 | `POST /api/sync/pair/start` | desktop | | `{code, expiresAt}` |
 | `POST /api/sync/pair/claim` | phone | `{code}` | a session cookie, for 90 days from the last visit |
 | `POST /api/sync/pair/revoke` | desktop | | `{revoked}`: how many phones were unlinked |
+| `GET /api/sync/pair/status` | desktop | | `{phones}`: how many are linked |
 | `POST /api/sync/actions` | phone | one action | `202` |
 | `POST /api/sync/actions/ack` | desktop | `{actionIds}` | `{removed}` |
 
@@ -54,9 +56,9 @@ The QR code is the address `https://www.duesdeskapp.com/mobile?code=482910`.
 
 | `type` | `payload` | On the desktop |
 | --- | --- | --- |
-| `MARK_PAYMENT_PAID` | `memberId`, `installmentId`, `paidOn` | `Store.markInstallmentPaid` |
+| `MARK_PAYMENT_PAID` | `memberId`, `installmentId`, `paidOn` | `Store.settleInstallment`, which uses a deposit that is waiting to be matched when there is one |
 | `UPDATE_MEMBER_STATUS` | `memberId`, `status` | the roster status |
-| `ADD_MEMBER_NOTE` | `memberId`, `note` | nothing yet: members have no notes there, and the page has no button for it |
+| `ADD_MEMBER_NOTE` | `memberId`, `note` | `Store.addMemberNote`, in the change history. The page has no button for it yet |
 
 Until the desktop takes an action, the page shows its effect with a "Pending desktop sync" pill, following the desktop's rule that a payment comes off what is overdue first. Cash on hand, the IHQ bill and clearance stay as the desktop last reported them.
 

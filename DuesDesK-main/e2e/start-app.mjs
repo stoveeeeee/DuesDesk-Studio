@@ -23,8 +23,8 @@ const args = [
     '-Dspring-boot.run.main-class=com.fraternity.dues.App',
     `"-Dspring-boot.run.arguments=--server.port=${port} --store.file.path=${store} --app.rate-limit.requests-per-minute=100000 --sms.credit-check.delay=86400000"`
 ];
-// Texts and advisor questions can only reach the stand-in servers that the specs run on this computer.
-const env = { ...process.env, SMS_SIMULATION_MODE: 'true', TEXTBELT_BASE_URL: `http://127.0.0.1:${Number(port) + 1000}`, AI_ADVISOR_PROXY_URL: `http://127.0.0.1:${Number(port) + 2000}/v1` };
+// Texts, advisor questions and phone access can only reach the stand-in servers that the specs run on this computer.
+const env = { ...process.env, SMS_SIMULATION_MODE: 'true', TEXTBELT_BASE_URL: `http://127.0.0.1:${Number(port) + 1000}`, AI_ADVISOR_PROXY_URL: `http://127.0.0.1:${Number(port) + 2000}/v1`, MOBILE_SYNC_URL: `http://127.0.0.1:${Number(port) + 3000}` };
 const child = spawn('mvn', args, { cwd: app, stdio: 'inherit', shell: true, env });
 const stop = () => { if (!child.killed) child.kill(); };
 process.on('SIGINT', stop);

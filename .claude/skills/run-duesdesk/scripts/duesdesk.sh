@@ -45,8 +45,8 @@ launch() { # port, "keep" to reuse the data already there
             Object.assign(data.settings, { appearanceMode: "system", cloudBackupEnabled: false, autoSendEnabled: false });
             fs.writeFileSync(process.argv[2], JSON.stringify(data));' "$WORK/demo.json" "$store"
     fi
-    # Texts and advisor questions can only reach stand-in servers on this computer (the e2e specs run them), never the real ones.
-    (cd "$APP" && SMS_SIMULATION_MODE=true TEXTBELT_BASE_URL="http://127.0.0.1:$((port + 1000))" AI_ADVISOR_PROXY_URL="http://127.0.0.1:$((port + 2000))/v1" exec "$JAVA_HOME/bin/java" -cp "target/classes:$(cat "$WORK/classpath")" com.fraternity.dues.App \
+    # Texts, advisor questions and phone access can only reach stand-in servers on this computer (the e2e specs run them), never the real ones.
+    (cd "$APP" && SMS_SIMULATION_MODE=true TEXTBELT_BASE_URL="http://127.0.0.1:$((port + 1000))" AI_ADVISOR_PROXY_URL="http://127.0.0.1:$((port + 2000))/v1" MOBILE_SYNC_URL="${MOBILE_SYNC_URL:-http://127.0.0.1:$((port + 3000))}" exec "$JAVA_HOME/bin/java" -cp "target/classes:$(cat "$WORK/classpath")" com.fraternity.dues.App \
         "--server.port=$port" "--store.file.path=$store" --app.rate-limit.requests-per-minute=100000 --sms.credit-check.delay=86400000 >"$WORK/$port.log" 2>&1) &
     echo $! >"$WORK/$port.pid"
     for _ in $(seq 120); do curl -fs -o /dev/null "http://127.0.0.1:$port/health" && return 0; sleep .5; done

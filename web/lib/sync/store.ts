@@ -123,6 +123,17 @@ export async function revokeSessions(syncId: string): Promise<number> {
   return Number(results[0]);
 }
 
+export async function countSessions(syncId: string): Promise<number> {
+  const hashes = await redis().smembers<string[]>(keys.sessions(syncId));
+  return hashes.length === 0 ? 0 : redis().exists(...hashes.map(keys.session));
+}
+
+/** Deletes everything kept for a desktop. Its secret goes last, so a delete that is cut short can be repeated. */
+export async function forgetDesktop(syncId: string): Promise<void> {
+  await revokeSessions(syncId);
+  await redis().multi().del(keys.snapshot(syncId), keys.actions(syncId), keys.acceptedActions(syncId), keys.sessions(syncId)).del(keys.auth(syncId)).exec();
+}
+
 /** Finds the phone's chapter and starts its 90 days again. */
 export async function sessionSyncId(token: string): Promise<string | null> {
   const syncId = await redis().getex<string>(keys.session(sha256(token)), { ex: DATA_TTL_SECONDS });

@@ -196,3 +196,26 @@ test("the log never holds a member's data", async () => {
   assert.match(server.log(), /sync request failed: GET \/api\/sync\/snapshot/);
   assert.doesNotMatch(server.log(), /Bailey|WRONGTYPE/);
 });
+
+test("turning phone access off deletes everything, and only for that desktop", async () => {
+  const laptop = desktop(server.base), other = desktop(server.base);
+  for (const each of [laptop, other]) await each.call("PUT", "snapshot", chapter());
+  const phones = async (each) => (await (await each.call("GET", "pair/status")).json()).phones;
+  assert.equal(await phones(laptop), 0);
+  const cookies = [await link(laptop), await link(laptop)];
+  const otherPhone = await link(other);
+  assert.deepEqual([await phones(laptop), await phones(other)], [2, 1]);
+  assert.equal((await phone("actions", { method: "POST", body: markPaid(), cookie: cookies[0] })).status, 202);
+  const waitingCode = await code(laptop);
+
+  assert.equal((await laptop.call("DELETE", "snapshot", undefined, randomBytes(32).toString("base64url"))).status, 401);
+  assert.equal((await phone("snapshot", { method: "DELETE", cookie: cookies[0] })).status, 401, "a phone can't delete it");
+  assert.equal((await laptop.call("DELETE", "snapshot")).status, 200);
+
+  const left = await server.redis("KEYS", "sync:*");
+  assert.deepEqual(left.filter((key) => key.includes(laptop.syncId) && !key.startsWith("sync:limit:")), []);
+  for (const cookie of cookies) assert.equal((await phone("snapshot", { cookie })).status, 401);
+  assert.equal((await claim(waitingCode)).status, 401);
+  assert.equal((await laptop.call("GET", "pair/status")).status, 401);
+  assert.equal((await phone("snapshot", { cookie: otherPhone })).status, 200);
+});
