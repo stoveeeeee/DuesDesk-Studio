@@ -31,21 +31,31 @@
         .metric-value { color:var(--text-primary);font-size:1.45rem;font-weight:700;letter-spacing:-.03em;line-height:1.1; }
         .metric-description { color:var(--text-muted);font-size:.82rem;line-height:1.5; }
         .metric-status { font-size:.68rem;letter-spacing:.04em;text-transform:uppercase;font-weight:700; }
-        /* The advisor: the figures are DuesDesk's, the words are the advisor's */
-        .advisor-turn { border-top:1px solid var(--border-subtle);padding-top:1rem;margin-top:1rem; }
-        .advisor-asked { color:var(--text-muted);font-size:.86rem;font-weight:600;margin:0 0 .5rem;overflow-wrap:anywhere; }
-        .advisor-reply { color:var(--text-primary);font-size:1rem;line-height:1.6;max-width:68ch;overflow-wrap:anywhere; }
-        .advisor-reply p { margin:0 0 .7rem; }
+        /* The advisor's chat: the figures are DuesDesk's, the words are the advisor's */
+        .advisor-chat { display:flex;flex-direction:column;border:1px solid var(--border-subtle);border-radius:var(--radius-sub);background:var(--bg-surface);overflow:hidden; }
+        .advisor-log { display:flex;flex-direction:column;gap:1.1rem;min-height:230px;max-height:clamp(300px,52vh,540px);overflow-y:auto;overscroll-behavior:contain;padding:1.1rem;background:var(--bg-subtle); }
+        .advisor-log:focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
+        .advisor-message { display:flex;flex-direction:column;gap:.3rem;max-width:min(88%,62ch); }
+        .advisor-message.is-mine { align-self:flex-end;align-items:flex-end; }
+        .advisor-message.is-advisor { align-self:flex-start;align-items:flex-start; }
+        .advisor-who { color:var(--text-muted);font-size:.74rem;font-weight:600; }
+        .advisor-bubble { border:1px solid var(--border-subtle);border-radius:var(--radius-sub);padding:.75rem .95rem;font-size:.95rem;line-height:1.55;overflow-wrap:anywhere;background:var(--bg-surface);color:var(--text-primary); }
+        .advisor-asked { background:var(--btn-primary-bg);border-color:var(--btn-primary-bg);color:#fff;white-space:pre-line; }
+        .advisor-reply p { margin:0 0 .65rem; }
         .advisor-reply p:last-child { margin-bottom:0; }
-        .advisor-stats { display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.6rem;margin:0 0 .9rem; }
-        .advisor-stat { background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-sub);padding:.7rem .85rem; }
-        .advisor-stat dt { color:var(--text-muted);font-size:.75rem;font-weight:600; }
-        .advisor-stat dd { color:var(--text-primary);font-size:1.15rem;font-weight:700;margin:0; }
-        .advisor-source { color:var(--text-muted);font-size:.78rem;margin:.6rem 0 0; }
-        .advisor-next { display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem; }
-        #advisorQuestion { flex:1 1 16rem;width:auto; }
+        .advisor-stats { width:100%;margin:0 0 .75rem;border-bottom:1px solid var(--border-subtle);padding-bottom:.65rem; }
+        .advisor-stats div { display:flex;justify-content:space-between;gap:1.5rem;font-size:.86rem;padding:.12rem 0; }
+        .advisor-stats dt { color:var(--text-muted);font-weight:500; }
+        .advisor-stats dd { color:var(--text-primary);font-weight:700;margin:0;white-space:nowrap; }
+        .advisor-source { color:var(--text-muted);font-size:.78rem;margin:0; }
+        .advisor-welcome { margin:auto;max-width:44ch;text-align:center;color:var(--text-muted); }
+        .advisor-welcome strong { display:block;color:var(--text-primary);font-size:1.05rem;margin-bottom:.25rem; }
+        .advisor-next { display:flex;flex-wrap:wrap;gap:.5rem;padding:.8rem 1rem 0; }
+        .advisor-next:empty { display:none; }
         .advisor-next .btn { white-space:normal;text-align:left; }
-        .advisor-thinking { color:var(--text-muted);font-size:.9rem;margin:0; }
+        .advisor-write { display:flex;align-items:flex-end;gap:.6rem;padding:.8rem 1rem 1rem; }
+        .advisor-write .btn { min-height:44px; }
+        .advisor-write textarea.form-control { flex:1;min-width:0;min-height:44px;max-height:150px;resize:none;line-height:1.45; }
         .advisor-sees summary { color:var(--text-muted);font-size:.8rem;font-weight:600;cursor:pointer; }
         .advisor-sees pre { background:var(--bg-subtle);border:1px solid var(--border-subtle);color:var(--text-primary);font-size:.76rem;line-height:1.5;max-height:320px;overflow:auto;padding:.8rem;margin:.5rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere; }
         .metric-chart-wrap { position:relative; }
@@ -143,64 +153,33 @@
     </section>
     <section class="mb-4" id="spendCalculator" aria-labelledby="advisorTitle">
         <div class="metric-card is-static">
-            <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-1">
-                <h3 class="h5 fw-bold mb-0" id="advisorTitle"><i class="bi bi-chat-square-text me-2 text-primary" aria-hidden="true"></i>Should we spend it?</h3>
-                <span class="badge-status" th:if="${advisor != null}" th:classappend="${advisor.connection().ready()} ? ' badge-paid' : ' badge-neutral'"
-                      th:text="${advisor.connection().ready()} ? 'AI advisor on' : 'Built-in answers'"></span>
+            <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3">
+                <h3 class="h5 fw-bold mb-0" id="advisorTitle"><i class="bi bi-chat-square-text me-2 text-primary" aria-hidden="true"></i>Ask the advisor</h3>
+                <button type="button" class="btn btn-fintech-outline btn-sm" id="advisorClear" hidden>Start over</button>
             </div>
-            <p class="metric-description mb-3">Say what you want to buy, get a straight answer, then keep asking. DuesDesk does the math from the balances above.</p>
-            <form id="advisorCheck" th:action="@{/numbers}" method="get" class="row g-2 align-items-end mb-0" novalidate
-                  th:attr="data-run=${expense != null and expenseError == null}">
-                <div class="col-12 col-sm-4 col-lg-2">
-                    <label class="form-label small fw-semibold" for="expenseInput">Amount ($)</label>
-                    <input id="expenseInput" type="number" min="0.01" step="0.01" name="expense" class="form-control tabular-nums"
-                           th:value="${expenseInput != null ? expenseInput : expense}" placeholder="e.g. 850" required>
+            <div class="alert alert-warning mb-3 small" id="advisorError" role="alert" th:hidden="${expenseError == null}" th:text="${expenseError}"></div>
+            <div class="advisor-chat">
+                <div class="advisor-log" id="advisorThread" role="log" aria-label="Conversation with the advisor" tabindex="0">
+                    <div class="advisor-welcome" id="advisorWelcome">
+                        <strong>What do you want to spend money on?</strong>
+                        Say what it is and what it costs. You can also ask about dues, bills or budgets.
+                    </div>
                 </div>
-                <div class="col-12 col-sm-8 col-lg-4">
-                    <label class="form-label small fw-semibold" for="expensePurpose">What is it for?</label>
-                    <input id="expensePurpose" type="text" name="purpose" class="form-control" maxlength="160"
-                           th:value="${expensePurpose}" placeholder="e.g. rush shirts" required>
-                </div>
-                <div class="col-6 col-lg-2" th:unless="${#lists.isEmpty(budgets)}">
-                    <label class="form-label small fw-semibold" for="expenseBudget">Whose budget?</label>
-                    <select id="expenseBudget" name="budget" class="form-select">
-                        <option value="">No budget</option>
-                        <option th:each="budget : ${budgets}" th:value="${budget.id}" th:text="${budget.chairName}"></option>
-                    </select>
-                </div>
-                <div class="col-6 col-lg-2">
-                    <label class="form-label small fw-semibold" for="expenseUrgency">How soon?</label>
-                    <select id="expenseUrgency" name="urgency" class="form-select" required>
-                        <option value="routine" th:selected="${expenseUrgency == 'routine'}">Can wait</option>
-                        <option value="soon" th:selected="${expenseUrgency == 'soon'}">Needed soon</option>
-                        <option value="urgent" th:selected="${expenseUrgency == 'urgent'}">Urgent</option>
-                        <option value="emergency" th:selected="${expenseUrgency == 'emergency'}">Emergency</option>
-                    </select>
-                </div>
-                <div class="col-12 col-lg-auto">
-                    <button type="submit" class="btn btn-fintech-primary" id="advisorCheckButton">Ask the advisor</button>
-                </div>
-            </form>
-            <div class="alert alert-warning mt-3 mb-0 small" id="advisorError" role="alert" th:hidden="${expenseError == null}" th:text="${expenseError}"></div>
-            <div id="advisorThread" aria-live="polite"></div>
-            <div id="advisorMore" hidden>
                 <div class="advisor-next" id="advisorNext"></div>
-                <form id="advisorAsk" class="d-flex flex-wrap gap-2 mt-3 mb-0" autocomplete="off">
-                    <label class="visually-hidden" for="advisorQuestion">Ask a follow-up question</label>
-                    <input id="advisorQuestion" type="text" class="form-control" maxlength="500" placeholder="Ask a follow-up, like “what about $600?”">
-                    <button type="submit" class="btn btn-fintech-primary">Ask</button>
-                    <button type="button" class="btn btn-fintech-outline text-nowrap" id="advisorClear">Start over</button>
+                <form id="advisorAsk" class="advisor-write mb-0" autocomplete="off" th:attr="data-question=${advisorQuestion}">
+                    <label class="visually-hidden" for="advisorQuestion">Message the advisor</label>
+                    <textarea id="advisorQuestion" class="form-control tabular-nums" rows="1" maxlength="500" placeholder="Can we spend $850 on rush shirts?"></textarea>
+                    <button type="submit" class="btn btn-fintech-primary">Send</button>
                 </form>
-                <details class="advisor-sees mt-3">
-                    <summary id="advisorSeesTitle">What the advisor sees</summary>
-                    <pre id="advisorSees" class="tabular-nums" tabindex="0"></pre>
-                </details>
             </div>
-            <p class="small text-muted border-top pt-2 mt-3 mb-0">
-                <span th:if="${advisor != null and advisor.connection().ready()}"
-                      th:text="|Your question and these totals go to ${advisor.host()}. Member names, phone numbers and transaction notes don't. |"></span>
-                <span th:if="${advisor != null and !advisor.connection().ready()}">Nothing leaves this computer. For a real back-and-forth, <a href="/settings#advisor">connect an AI</a>.</span>
-                This is a budgeting aid. Your chapter still decides.
+            <details class="advisor-sees mt-3" id="advisorMore" hidden>
+                <summary>What the advisor sees</summary>
+                <pre id="advisorSees" class="tabular-nums" tabindex="0"></pre>
+            </details>
+            <p class="small text-muted mt-3 mb-0">
+                <span th:if="${advisor != null and advisor.connection().ready()}">Your question and chapter totals go to
+                    <span th:text="${advisor.service() == 'duesdesk'} ? 'DuesDesk\'s AI service' : ${advisor.host()}">the AI</span>. Names on your roster, phone numbers and transaction notes don't. <a href="/settings#advisor">Change this</a>.</span>
+                <span th:if="${advisor != null and !advisor.connection().ready()}">Nothing leaves this computer. <a href="/settings#advisor">Turn on the AI</a> to ask anything in your own words.</span>
                 <span th:if="${financialSnapshot.pendingTransactions > 0}"
                       th:text="${financialSnapshot.pendingTransactions} + (${financialSnapshot.pendingTransactions == 1} ? ' transaction still needs reconciliation.' : ' transactions still need reconciliation.')"></span>
             </p>
@@ -290,13 +269,14 @@
 </div>
 <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 <script th:inline="none">
-/* The advisor's conversation. Every answer comes from the server; this only draws it. */
+/* The advisor's chat. Every answer comes from the server; this only draws it. */
 (function () {
     var by = function (id) { return document.getElementById(id); };
-    var check = by('advisorCheck'), ask = by('advisorAsk'), question = by('advisorQuestion'), thread = by('advisorThread'),
-        more = by('advisorMore'), next = by('advisorNext'), error = by('advisorError'), busy = false;
+    var ask = by('advisorAsk'), question = by('advisorQuestion'), log = by('advisorThread'), welcome = by('advisorWelcome'),
+        next = by('advisorNext'), example = question.placeholder, error = by('advisorError'), clear = by('advisorClear'), busy = false;
     var money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
     var VERDICTS = { 'fits': ['Fits', 'badge-paid'], 'tight': ['Tight', 'badge-warning'], 'does not fit': ['Doesn\'t fit', 'badge-delinquent'] };
+    var STARTERS = ['Are we okay for the IHQ bill?', 'How much is overdue?', 'How are the chair budgets doing?'];
 
     function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -305,90 +285,128 @@
         return node;
     }
     function fail(message) { error.textContent = message || ''; error.hidden = !message; }
+    function fit() {
+        question.style.height = 'auto';
+        question.style.height = Math.min(question.scrollHeight + 2, 150) + 'px';
+    }
 
-    function draw(answer, first) {
-        var turn = el('div', 'advisor-turn');
-        turn.append(el('p', 'advisor-asked tabular-nums', answer.asked));
-        if (first && answer.purchase) {
-            var buy = answer.purchase, verdict = VERDICTS[buy.verdict];
-            turn.append(el('span', 'badge-status mb-2 ' + verdict[1], verdict[0]));
-            var stats = el('dl', 'advisor-stats');
-            [['Purchase', buy.amount], ['Cash on hand after', buy.postPurchaseBalance], ['Left after bills and IHQ', buy.availableAfterPurchase]].forEach(function (item) {
-                var box = el('div', 'advisor-stat');
-                box.append(el('dt', '', item[0]), el('dd', 'tabular-nums' + (item[1] < 0 ? ' text-danger' : ''), money.format(item[1])));
-                stats.append(box);
-            });
-            turn.append(stats);
-        }
-        var reply = el('div', 'advisor-reply tabular-nums');
-        answer.reply.split(/\n\s*\n/).forEach(function (part) { reply.append(el('p', '', part)); });
-        turn.append(reply);
-        if (answer.note) turn.append(el('p', 'advisor-source', answer.note));
-        thread.append(turn);
+    function message(mine, bubble) {
+        var item = el('div', 'advisor-message ' + (mine ? 'is-mine' : 'is-advisor'));
+        item.append(el('span', 'advisor-who', mine ? 'You' : 'Advisor'), bubble);
+        welcome.remove();
+        clear.hidden = false;
+        question.placeholder = 'Ask a follow-up';
+        log.append(item);
+        return item;
+    }
+    /* Shows a new message from its start, so a long answer is read from the top. */
+    function show(item) { log.scrollTop = item.offsetTop - log.offsetTop - 16; }
+
+    function suggest(texts) {
         next.replaceChildren();
-        answer.followUps.forEach(function (text) {
+        texts.forEach(function (text) {
             var button = el('button', 'btn btn-fintech-outline btn-sm', text);
             button.type = 'button';
-            button.addEventListener('click', function () { send('/advisor/ask', { message: text }, text); });
+            button.addEventListener('click', function () { send(text); });
             next.append(button);
         });
-        by('advisorSees').textContent = JSON.stringify(answer.snapshot, null, 2);
-        more.hidden = false;
-        return turn;
     }
+
+    function drawAnswer(answer) {
+        var bubble = el('div', 'advisor-bubble advisor-reply tabular-nums'), buy = answer.purchase;
+        if (buy) {
+            var stats = el('dl', 'advisor-stats');
+            [['Purchase', buy.amount], ['Cash on hand after', buy.postPurchaseBalance], ['Left after bills and IHQ', buy.availableAfterPurchase]].forEach(function (item) {
+                var line = el('div');
+                line.append(el('dt', '', item[0]), el('dd', item[1] < 0 ? 'text-danger' : '', money.format(item[1])));
+                stats.append(line);
+            });
+            bubble.append(el('span', 'badge-status mb-2 ' + VERDICTS[buy.verdict][1], VERDICTS[buy.verdict][0]), stats);
+        }
+        answer.reply.split(/\n\s*\n/).forEach(function (part) { bubble.append(el('p', '', part)); });
+        var item = message(false, bubble);
+        if (answer.note) item.append(el('p', 'advisor-source', answer.note));
+        suggest(answer.followUps);
+        by('advisorSees').textContent = JSON.stringify(answer.snapshot, null, 2);
+        by('advisorMore').hidden = false;
+    }
+    function drawQuestion(text) { return message(true, el('div', 'advisor-bubble advisor-asked tabular-nums', text)); }
 
     function wait(on) {
         busy = on;
         document.querySelectorAll('#spendCalculator button').forEach(function (button) { button.disabled = on; });
     }
 
-    async function send(url, body, asked) {
+    async function send(text) {
         if (busy) return;
-        wait(true);
         fail('');
-        var starting = url === '/advisor/check';
-        var thinking = el('div', 'advisor-turn');
-        if (asked) thinking.append(el('p', 'advisor-asked tabular-nums', asked));
-        thinking.append(el('p', 'advisor-thinking', 'Checking the numbers…'));
-        thread.append(thinking);
+        var mine = drawQuestion(text), thinking = message(false, el('div', 'advisor-bubble text-muted', 'Checking the numbers…'));
+        show(mine);
+        wait(true);
+        question.value = '';
+        fit();
+        var problem = null;
         try {
-            var response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            var response = await fetch('/advisor/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text }) });
             var answer = await response.json().catch(function () { return null; });
-            thinking.remove();
-            if (!answer || !answer.ok) { fail(answer && answer.reply || 'That didn\'t work. Wait a minute and try again.'); return; }
-            if (starting) thread.replaceChildren();
-            else question.value = '';
-            draw(answer, starting).scrollIntoView({ block: 'nearest' });
-        } catch (problem) {
-            thinking.remove();
-            fail('DuesDesk isn\'t answering. Close it and open it again.');
-        } finally {
-            wait(false);
-            if (!starting) question.focus({ preventScroll: true });
+            if (!answer || !answer.ok) problem = answer && answer.reply || 'That didn\'t work. Wait a minute and try again.';
+        } catch (lost) {
+            problem = 'DuesDesk isn\'t answering. Close it and open it again.';
         }
+        thinking.remove();
+        wait(false);
+        if (problem) {
+            // The question goes back in the box, so nothing has to be typed again.
+            mine.remove();
+            fail(problem);
+            if (!question.value) question.value = text;
+            fit();
+            if (!log.children.length) start();
+        } else {
+            drawAnswer(answer);
+            show(mine);
+        }
+        ask.scrollIntoView({ block: 'nearest' }); // The chat grows with its first answers.
+        question.focus({ preventScroll: true });
     }
 
-    function runCheck() {
-        var budget = by('expenseBudget');
-        send('/advisor/check', { amount: by('expenseInput').value, purpose: by('expensePurpose').value, urgency: by('expenseUrgency').value, budgetId: budget ? budget.value : '' });
+    function start() {
+        log.replaceChildren(welcome);
+        question.placeholder = example;
+        clear.hidden = true;
+        by('advisorMore').hidden = true;
+        suggest(STARTERS);
     }
-    check.addEventListener('submit', function (event) { event.preventDefault(); runCheck(); });
-    ask.addEventListener('submit', function (event) {
-        event.preventDefault();
+
+    function submit() {
         var text = question.value.trim();
-        if (text) send('/advisor/ask', { message: text }, text);
+        if (text) send(text);
+    }
+    ask.addEventListener('submit', function (event) { event.preventDefault(); submit(); });
+    question.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+        event.preventDefault();
+        submit();
     });
-    by('advisorClear').addEventListener('click', async function () {
+    question.addEventListener('input', fit);
+    clear.addEventListener('click', async function () {
         await fetch('/advisor/clear', { method: 'POST' }).catch(function () {});
-        thread.replaceChildren();
-        more.hidden = true;
+        start();
         fail('');
-        by('expenseInput').focus();
+        question.focus();
     });
-    if (check.dataset.run === 'true') runCheck();
-    else fetch('/advisor/conversation').then(function (response) { return response.json(); }).then(function (answers) {
-        if (!busy) answers.forEach(function (answer) { draw(answer, answer.asked.indexOf('Should we spend') === 0 && !thread.children.length); });
-    }).catch(function () { /* An empty conversation is fine. */ });
+
+    suggest(STARTERS);
+    fetch('/advisor/conversation').then(function (response) { return response.json(); }).catch(function () { return []; }).then(function (answers) {
+        if (busy) return;
+        var last = null;
+        answers.forEach(function (answer) { last = drawQuestion(answer.asked); drawAnswer(answer); });
+        if (last) show(last);
+        if (ask.dataset.question) {
+            history.replaceState(null, '', location.pathname + location.hash); // Reloading must not ask again.
+            send(ask.dataset.question);
+        }
+    });
 })();
 </script>
 <script>

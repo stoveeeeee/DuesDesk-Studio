@@ -15,8 +15,8 @@ public class AiCredentialStore {
     private static final Logger log = LoggerFactory.getLogger(AiCredentialStore.class);
     static final String FILE_SUFFIX = ".ai-advisor.secret";
 
-    /** The saved connection, without its key. A DuesDesk proxy may need none. */
-    public record Connection(String endpoint, String model, boolean hasKey) {}
+    /** The saved connection, without its key, which some services don't need. {@code off} keeps every answer on this computer. */
+    public record Connection(String endpoint, String model, boolean hasKey, boolean off) {}
 
     private final SecretFile secret;
     private final String storeName;
@@ -40,8 +40,8 @@ public class AiCredentialStore {
         try {
             ObjectNode saved = secret.read();
             if (saved == null) return null;
-            Connection connection = new Connection(saved.path("endpoint").asText(""), saved.path("model").asText(""), saved.has("data"));
-            return AiAdvisorService.validEndpoint(connection.endpoint()) ? connection : null;
+            Connection connection = new Connection(saved.path("endpoint").asText(""), saved.path("model").asText(""), saved.has("data"), saved.path("off").asBoolean(false));
+            return connection.off() || AiAdvisorService.validEndpoint(connection.endpoint()) ? connection : null;
         } catch (Exception e) {
             log.warn("The saved AI connection could not be read: {}", e.getMessage());
             return null;
@@ -56,6 +56,11 @@ public class AiCredentialStore {
         else secret.save(apiKey, details);
     }
 
+    /** Turns the AI off and forgets a saved key. */
+    public void turnOff() throws Exception {
+        secret.saveWithoutSecret(secret.details().put("off", true));
+    }
+
     /** The API key, or null when none is saved. */
     public String apiKey() throws Exception {
         char[] key = secret.open();
@@ -65,6 +70,7 @@ public class AiCredentialStore {
         return value;
     }
 
+    /** Forgets the connection, which goes back to the one DuesDesk comes with. */
     public void clear() throws Exception {
         secret.clear();
     }

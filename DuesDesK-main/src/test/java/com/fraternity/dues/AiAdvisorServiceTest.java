@@ -115,6 +115,10 @@ class AiAdvisorServiceTest {
         return new FinancialSnapshotService.Purchase(amount, "Rush shirts for Jake and José, call 555-234-0001", "soon", social);
     }
 
+    private static String buy(double amount) {
+        return "Can we spend " + FinancialSnapshotService.money(amount) + " on rush shirts from the Social budget soon?";
+    }
+
     @Test
     void theSnapshotUsesTheSameAmountsAsTheOtherPages() {
         FinancialSnapshotService.Snapshot snapshot = snapshots.build(shirts(850), null, today);
@@ -170,7 +174,7 @@ class AiAdvisorServiceTest {
         answers.add(says("Yeah, you can swing $850."));
         AiAdvisorService advisor = connected();
         AiAdvisorService.Conversation conversation = new AiAdvisorService.Conversation();
-        advisor.check(conversation, shirts(850), today);
+        advisor.ask(conversation, "Should we spend $850 on Rush shirts for Jake and José, call 555-234-0001?", today);
         AiAdvisorService.Answer answer = advisor.ask(conversation, "What if Jake Morrison and nunez pay, or wendell? jake@example.com", today);
         assertEquals("What if Jake Morrison and nunez pay, or wendell? jake@example.com", answer.asked(), "the treasurer still sees their own words");
         assertEquals(2, calls.size());
@@ -181,7 +185,7 @@ class AiAdvisorServiceTest {
             }
         }
         JsonNode messages = calls.getLast().json().path("messages");
-        assertEquals("Should we spend $850 on “Rush shirts for a member and a member, call [removed]”? We need it soon.", messages.get(1).path("content").asText());
+        assertEquals("Should we spend $850 on Rush shirts for a member and a member, call [removed]?", messages.get(1).path("content").asText());
         assertTrue(messages.get(0).path("content").asText().contains("\"category\":\"Budget 2\""), "a budget named after a person");
     }
 
@@ -190,7 +194,7 @@ class AiAdvisorServiceTest {
         answers.add(says("Certainly! Yeah, you can swing **$850**.\n\nThat leaves $1,950.", "What if we split this with Social?", "Can we do $999?", "How many overdue guys need to pay first?"));
         AiAdvisorService advisor = connected();
         AiAdvisorService.Conversation conversation = new AiAdvisorService.Conversation();
-        AiAdvisorService.Answer answer = advisor.check(conversation, shirts(850), today);
+        AiAdvisorService.Answer answer = advisor.ask(conversation, buy(850), today);
         assertEquals("ai", answer.source());
         assertEquals("Yeah, you can swing $850.\n\nThat leaves $1,950.", answer.reply());
         assertEquals(List.of("What if we split this with Social?", "How many overdue guys need to pay first?"), answer.followUps(), "a question with a made-up figure is dropped");
@@ -203,8 +207,10 @@ class AiAdvisorServiceTest {
         for (int i = 0; i < 9; i++) advisor.ask(conversation, "How about it " + "again ".repeat(i) + "?", today);
         assertEquals(1 + 7 * 2 + 1, calls.getLast().json().path("messages").size());
         assertEquals(7, advisor.history(conversation).size());
-        advisor.check(conversation, shirts(100), today);
-        assertEquals(1, advisor.history(conversation).size(), "a new purchase starts over");
+        advisor.ask(conversation, buy(100), today);
+        assertEquals(7, advisor.history(conversation).size(), "a new purchase carries the conversation on");
+        assertEquals(100, advisor.history(conversation).getLast().purchase().amount());
+        assertNull(advisor.history(conversation).getFirst().purchase());
         advisor.clear(conversation);
         assertTrue(advisor.history(conversation).isEmpty());
     }
@@ -214,20 +220,26 @@ class AiAdvisorServiceTest {
         AiAdvisorService advisor = connected();
         answers.add(says("Yeah, that leaves you $1,975."));
         answers.add(says("Yeah, that leaves you $1,950."));
-        AiAdvisorService.Answer corrected = advisor.check(new AiAdvisorService.Conversation(), shirts(850), today);
+        AiAdvisorService.Answer corrected = advisor.ask(new AiAdvisorService.Conversation(), buy(850), today);
         assertEquals("Yeah, that leaves you $1,950.", corrected.reply());
         assertTrue(calls.get(1).body().contains("$1,975"), "it is told what was wrong");
 
         answers.clear();
         answers.add(says("Yeah, that leaves you $1,975."));
-        AiAdvisorService.Answer replaced = advisor.check(new AiAdvisorService.Conversation(), shirts(850), today);
+        AiAdvisorService.Answer replaced = advisor.ask(new AiAdvisorService.Conversation(), buy(850), today);
         assertEquals("duesdesk", replaced.source());
         assertTrue(replaced.reply().startsWith("Yeah, you can swing $850 for rush shirts"), replaced.reply());
         assertTrue(replaced.note().contains("got a figure wrong"));
 
         answers.clear();
         answers.add(says("Yeah, go for it."));
-        assertEquals("duesdesk", advisor.check(new AiAdvisorService.Conversation(), shirts(3400), today).source(), "a yes to something that does not fit");
+        assertEquals("duesdesk", advisor.ask(new AiAdvisorService.Conversation(), buy(3400), today).source(), "a yes to something that does not fit");
+    }
+
+    @Test
+    void repliesAreTidied() {
+        assertEquals("You'd have $132,155.20 left, or $1.5k.", AiAdvisorService.tidy("Great question! you'd have **$132,155.2** left, or $1.5k."));
+        assertTrue(AiAdvisorService.PROMPT.startsWith("You are the financial advisor inside DuesDesk"), "advisor-proxy only answers instructions that start like this");
     }
 
     @Test
@@ -245,7 +257,7 @@ class AiAdvisorServiceTest {
     void withoutAnAiEveryQuestionStillGetsAnAnswer() {
         AiAdvisorService advisor = advisor("");
         AiAdvisorService.Conversation conversation = new AiAdvisorService.Conversation();
-        AiAdvisorService.Answer answer = advisor.check(conversation, shirts(3400), today);
+        AiAdvisorService.Answer answer = advisor.ask(conversation, buy(3400), today);
         assertEquals("duesdesk", answer.source());
         assertNull(answer.note());
         assertTrue(answer.reply().startsWith("I'd hold off. $3,400 for rush shirts"), answer.reply());
@@ -274,18 +286,18 @@ class AiAdvisorServiceTest {
     @Test
     void anUnreachableOrRefusingServiceFallsBackAndSaysWhy() throws Exception {
         AiAdvisorService advisor = connected();
-        AiAdvisorService.Answer slow = advisor.check(new AiAdvisorService.Conversation(), shirts(850), today);
+        AiAdvisorService.Answer slow = advisor.ask(new AiAdvisorService.Conversation(), buy(850), today);
         assertEquals("duesdesk", slow.source());
         assertTrue(slow.note().startsWith("Couldn't reach the AI"));
 
         answers.add("[{\"error\":{\"code\":400,\"message\":\"Please pass a valid API key\"}}]");
         status = 400;
-        assertTrue(advisor.check(new AiAdvisorService.Conversation(), shirts(850), today).note().contains("didn't accept your key"));
+        assertTrue(advisor.ask(new AiAdvisorService.Conversation(), buy(850), today).note().contains("didn't accept your key"));
         answers.clear();
         answers.add("{\"error\":{\"message\":\"No, " + KEY + " can't do that\"}}");
         for (Map.Entry<Integer, String> refusal : Map.of(400, "No, [your key] can't do that", 401, "didn't accept your key", 404, "Check the model name", 429, "out of requests", 503, "having trouble").entrySet()) {
             status = refusal.getKey();
-            AiAdvisorService.Answer refused = advisor.check(new AiAdvisorService.Conversation(), shirts(850), today);
+            AiAdvisorService.Answer refused = advisor.ask(new AiAdvisorService.Conversation(), buy(850), today);
             assertEquals("duesdesk", refused.source());
             assertTrue(refused.note().contains(refusal.getValue()), refused.note());
         }
@@ -297,8 +309,8 @@ class AiAdvisorServiceTest {
     void aProxyNeedsNoKey() throws Exception {
         answers.add(says("Yeah, you can."));
         AiAdvisorService advisor = advisor(address() + "/chat/completions");
-        assertTrue(advisor.settings().ready());
-        assertEquals("ai", advisor.check(new AiAdvisorService.Conversation(), shirts(850), today).source());
+        assertEquals("duesdesk", advisor.settings().service());
+        assertEquals("ai", advisor.ask(new AiAdvisorService.Conversation(), buy(850), today).source());
         assertNull(calls.getFirst().authorization());
         assertEquals("/v1/chat/completions", calls.getFirst().path());
         for (String bad : List.of("http://example.com/v1", "https://user:pw@example.com", "ftp://example.com", "https://", "https://example.com/v1?key=1")) assertFalse(AiAdvisorService.validEndpoint(bad), bad);
@@ -307,9 +319,10 @@ class AiAdvisorServiceTest {
     @Test
     void theKeyIsEncryptedOutsideTheDataFileAndStaysWithItsService() throws Exception {
         AiAdvisorController controller = new AiAdvisorController(advisor(""), credentials);
+        assertEquals("off", controller.status().service());
         assertTrue(save(controller, "gemini", "", "").contains("Enter your API key"));
         save(controller, "gemini", "", KEY);
-        assertEquals(new AiCredentialStore.Connection(AiAdvisorService.GEMINI, AiAdvisorService.GEMINI_MODEL, true), credentials.connection());
+        assertEquals(new AiCredentialStore.Connection(AiAdvisorService.GEMINI, AiAdvisorService.GEMINI_MODEL, true, false), credentials.connection());
         assertEquals(KEY, credentials.apiKey());
         try (var files = Files.list(directory)) {
             for (Path file : files.toList()) assertFalse(Files.readString(file).contains(KEY), file.toString());
@@ -320,12 +333,35 @@ class AiAdvisorServiceTest {
         assertEquals(AiAdvisorService.GEMINI, credentials.connection().endpoint());
         save(controller, "gemini", "", "");
         assertEquals(KEY, credentials.apiKey(), "saving without a key keeps the old one");
-        controller.disconnect(new RedirectAttributesModelMap());
+        save(controller, "duesdesk", "", "");
         assertNull(credentials.connection());
         assertTrue(save(controller, "other", "http://example.com", "").contains("https://"));
         save(controller, "other", "https://proxy.example/v1/", "");
         assertEquals("https://proxy.example/v1", credentials.connection().endpoint());
         assertNull(credentials.apiKey());
+    }
+
+    @Test
+    void theSharedServiceNeedsNoSetupAndCanBeTurnedOff() throws Exception {
+        answers.add(says("Yeah, you can."));
+        AiAdvisorService advisor = advisor(address());
+        AiAdvisorController controller = new AiAdvisorController(advisor, credentials);
+        assertEquals("duesdesk", controller.status().service());
+        save(controller, "gemini", "", KEY);
+        assertEquals("gemini", controller.status().service());
+        save(controller, "off", "", "");
+        assertNull(credentials.apiKey(), "turning it off forgets the key");
+        assertEquals("off", controller.status().service());
+        AiAdvisorService.Answer quiet = advisor.ask(new AiAdvisorService.Conversation(), buy(850), today);
+        assertEquals("duesdesk", quiet.source());
+        assertNull(quiet.note());
+        assertEquals(0, calls.size(), "nothing is sent while it is off");
+        save(controller, "duesdesk", "", "");
+        assertEquals("ai", advisor.ask(new AiAdvisorService.Conversation(), buy(850), today).source());
+
+        // Nobody who uses the app can fix the shared service, so it doesn't talk about keys.
+        status = 401;
+        assertEquals("The AI isn't available right now, so this answer is DuesDesk's own.", advisor.ask(new AiAdvisorService.Conversation(), buy(850), today).note());
     }
 
     private static String save(AiAdvisorController controller, String service, String endpoint, String key) {

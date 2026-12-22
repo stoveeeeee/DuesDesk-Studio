@@ -15,7 +15,7 @@ DuesDesk is a desktop finance and account-management app for fraternity and chap
 - **Import and reconcile data:** Upload GreekBill's Member Roster billing view as a PDF or CSV. DuesDesk compares it with your roster, shows every difference and changes only the accounts you tick, with one-click undo for 30 days. Also import Venmo statements to record completed transactions, and bank CSVs to review incoming deposits. Bank transactions are not applied to member balances until a member match is confirmed.
 - **Text members with no setup:** **Text Member** on a row, or tick several members and choose **Text Selected Members**. The text queue fills in the message for each person and opens it in Messages (Phone Link on Windows), ready to send. You can also show a QR code and scan it with your phone, or copy the text. **Mark Sent & Next** moves down the list (Ctrl/Cmd+Enter does the same). Change the message for everyone with `{firstName}`, `{amountDue}`, `{nextDueDate}` and `{paymentLink}`. DuesDesk notes the date, shown as "Texted Dec 22" on the roster and the payment plan. It can't see whether you pressed send in Messages, so the date means you opened or marked the text.
 - **See the conversation:** The text queue and each member's profile show what was sent and whether they replied. DuesDesk can't read your Messages app, so paste the reply or click **Mark replied**.
-- **Ask before you spend:** On Financial Overview, enter an amount and what it's for. You get a straight answer, then can ask about splitting it, waiting, another amount, overdue dues, the IHQ bill or a chair's budget. It works offline. Connect a Google Gemini, Groq or other AI key in Settings to ask anything in your own words.
+- **Ask before you spend:** On Financial Overview, ask the advisor in a chat, like "Can we spend $850 on rush shirts?" You get a straight answer, then can ask about splitting it, waiting, another amount, overdue dues, the IHQ bill or a chair's budget. There is nothing to set up, and it still answers when you're offline.
 - **Automated SMS (optional):** Most chapters don't need this. To have DuesDesk send texts by itself, from the queue or on the reminder schedule, save a [Textbelt](https://textbelt.com) API key in Settings. Textbelt sells prepaid credits; Settings shows how many are left, and its Test Connection button checks the key without using one. Texts with payment links are only accepted once your key is [whitelisted](https://textbelt.com/whitelist), and a text over 160 characters, or a shorter one with emojis, uses more than one credit. The credits left and about how many a reminder will use are shown where texts are sent, and the bell warns you when they run low (20 or fewer, or the number you set in Settings). Sending pauses briefly between texts and stops when the credits run out. Without a key, scheduled reminders are a dry run: they are written to the dispatch log and reach nobody.
 - **Back up and move data:** Export a password-encrypted AES backup and import it on another computer. Importing a backup replaces the data currently in the app. On macOS and Windows you can also enable daily encrypted snapshots to a local iCloud Drive, OneDrive, Dropbox, or Google Drive folder; the automatic backup key is held in the macOS Keychain or protected by Windows Data Protection (DPAPI).
 - **Prepare officer transitions and reports:** Generate an encrypted handoff ZIP with a one-page financial summary and setup instructions, an anonymous chapter meeting packet, and a social-clearance PDF or CSV that excludes balances.
@@ -70,13 +70,15 @@ The project uses Maven and requires Java 25 to build and run.
 
 ## What the financial advisor sends
 
-Nothing leaves the computer until you connect an AI. After that, each question sends your words and a snapshot of totals: cash, bills, the IHQ balance, plan payments due, the overdue total and head count, collection rate and chair budgets. **What the advisor sees** on the page shows the snapshot.
+Each question sends your words and a snapshot of totals to DuesDesk's AI service, which passes them to Google Gemini: cash, bills, the IHQ balance, plan payments due, the overdue total and head count, collection rate and chair budgets. **What the advisor sees** under the chat shows the snapshot.
 
 Names DuesDesk knows (members, alumni, residents, payers and ticket buyers), phone numbers, emails, links and ID numbers are taken out of anything typed. A name DuesDesk has never seen can't be recognized, so leave those out of questions.
 
+To keep everything on the computer, choose **Off** under Settings, Financial advisor. DuesDesk then answers by itself. You can also use your own Gemini, Groq or other key there.
+
 DuesDesk does all the math. If the AI uses a figure that isn't in the snapshot, it gets one chance to correct it, then DuesDesk answers by itself.
 
-A server install can use `AI_ADVISOR_API_KEY`, `AI_ADVISOR_ENDPOINT` and `AI_ADVISOR_MODEL`, or `AI_ADVISOR_PROXY_URL` for a proxy that adds its own key. The service has to use the OpenAI chat format.
+The shared service is in [`advisor-proxy`](../advisor-proxy/README.md). `AI_ADVISOR_PROXY_URL` changes its address, and an empty value turns it off. A server install can use its own key with `AI_ADVISOR_API_KEY`, `AI_ADVISOR_ENDPOINT` and `AI_ADVISOR_MODEL`.
 
 ## Where data is stored
 

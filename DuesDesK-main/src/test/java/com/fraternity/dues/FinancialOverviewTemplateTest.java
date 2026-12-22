@@ -77,10 +77,9 @@ class FinancialOverviewTemplateTest {
         assertTrue(html.contains("input.type = 'text'"));
         assertTrue(html.contains("document.addEventListener('DOMContentLoaded', enableCommaNumberInputs)"));
         assertTrue(html.contains("Enter a number; use commas only as thousands separators"));
-        assertTrue(html.contains("What is it for?"));
-        assertTrue(html.contains("Emergency plumbing repair"));
+        assertTrue(html.contains("data-question=\"Can we spend $1,500 on Emergency plumbing repair? It&#39;s an emergency.\""), "a link with a purchase in it still gets its answer");
         assertTrue(html.contains("Ask the advisor"));
-        assertTrue(html.contains("data-run=\"true\""), "a link with a purchase in it still gets its answer");
+        assertTrue(html.contains("Message the advisor"));
         assertTrue(html.contains(".ledger-fullscreen.is-fullscreen .table-responsive { flex: 0 1 auto; min-height: 0; max-height: 100%; }"));
         assertTrue(html.contains(".table-responsive > .table { margin-bottom: 0; }"));
         assertTrue(html.contains("target.parentElement.insertBefore(portalPlaceholder, target)"));
@@ -108,8 +107,7 @@ class FinancialOverviewTemplateTest {
                 .numbers("1,000", "plumbing repair", "soon", model);
 
         assertEquals("numbers", view);
-        assertEquals(1000.0, model.getAttribute("expense"));
-        assertEquals("plumbing repair", model.getAttribute("expensePurpose"));
+        assertEquals("Can we spend $1,000 on plumbing repair? We need it soon.", model.getAttribute("advisorQuestion"));
         assertEquals(null, model.getAttribute("expenseError"));
     }
 
@@ -126,7 +124,7 @@ class FinancialOverviewTemplateTest {
         new DashboardController(store, new SmsService(store))
                 .numbers("1,00", "plumbing repair", "soon", model);
 
-        assertEquals("1,00", model.getAttribute("expenseInput"));
+        assertEquals(null, model.getAttribute("advisorQuestion"));
         assertEquals("Enter a valid amount; use commas only as thousands separators (for example, 1,000.00).",
                 model.getAttribute("expenseError"));
     }

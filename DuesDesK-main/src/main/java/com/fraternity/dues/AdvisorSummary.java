@@ -33,6 +33,7 @@ final class AdvisorSummary {
         List<String> questions = new ArrayList<>();
         if (snapshot.proposedPurchase() != null) questions.addAll(List.of(splitQuestion(snapshot), WAIT));
         if (snapshot.overdueDues().memberCount() > 0) questions.add(snapshot.proposedPurchase() != null ? OVERDUE : "How much is overdue?");
+        if (snapshot.proposedPurchase() == null && !snapshot.chairBudgets().isEmpty()) questions.add("How are the chair budgets doing?");
         if (questions.size() < 3 && snapshot.ihqBill() != null) questions.add(IHQ);
         return questions;
     }
@@ -50,7 +51,7 @@ final class AdvisorSummary {
     static String purchase(Snapshot snapshot) {
         ProposedPurchase buy = snapshot.proposedPurchase();
         Scenarios more = snapshot.scenarios();
-        String item = money(buy.amount()) + " for " + inSentence(buy.description());
+        String item = money(buy.amount()) + (buy.description().equals(PurchaseReader.SOMETHING) ? "" : " for " + inSentence(buy.description()));
         double left = buy.availableAfterPurchase();
         ChairBudgetLine budget = snapshot.chairBudgets().stream().filter(line -> line.category().equals(buy.category()) && line.allocated() > 0).findFirst().orElse(null);
         double over = budget == null ? 0 : Money.cents(buy.amount() - budget.remaining());
@@ -88,6 +89,8 @@ final class AdvisorSummary {
         String text = question.toLowerCase(Locale.ROOT);
         ProposedPurchase buy = snapshot.proposedPurchase();
         Scenarios more = snapshot.scenarios();
+        if (PurchaseReader.needsTotal(question)) return "How many? Tell me the count or the total price and I'll check.";
+        if (PurchaseReader.needsPrice(question)) return "What does it cost? Tell me the price, like “Can we spend $500 on it?”, and I'll check.";
         if (snapshot.otherAmountsAsked() != null) {
             List<String> answers = new ArrayList<>();
             for (Outcome other : snapshot.otherAmountsAsked()) answers.add(outcome(other, snapshot));
@@ -122,7 +125,7 @@ final class AdvisorSummary {
             return most == least ? budget(most) : budget(most) + "\n\n" + budget(least);
         }
         if (has(text, "cash", "how much", "afford", "spend", "money", "balance", "have")) return standing(snapshot);
-        return standing(snapshot) + "\n\nWithout an AI connected I can only answer about splitting it, waiting, another amount, overdue dues, the IHQ bill and chair budgets.";
+        return standing(snapshot) + "\n\nOffline, I can answer about a purchase, splitting it, waiting, overdue dues, the IHQ bill and chair budgets.";
     }
 
     private static String split(Snapshot snapshot, String text) {

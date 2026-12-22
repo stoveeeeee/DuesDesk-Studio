@@ -65,14 +65,6 @@ public class FinancialSnapshotService {
         this.store = store;
     }
 
-    /** What is wrong with a purchase someone typed, or null. */
-    String problem(Purchase purchase) {
-        if (!Double.isFinite(purchase.amount()) || purchase.amount() < 0.01 || purchase.amount() > LARGEST) return "Enter an expense amount greater than zero.";
-        if (purchase.purpose() == null || purchase.purpose().isBlank() || purchase.purpose().length() > 160) return "Describe the purchase in 1 to 160 characters.";
-        if (!List.of("routine", "soon", "urgent", "emergency").contains(purchase.urgency())) return "Choose a valid urgency level.";
-        return null;
-    }
-
     /** {@code purchase} and {@code otherAmounts} (from a follow-up such as "what about $600?") may be null or empty. */
     public Snapshot build(Purchase purchase, Collection<Double> otherAmounts, LocalDate today) {
         synchronized (store) {

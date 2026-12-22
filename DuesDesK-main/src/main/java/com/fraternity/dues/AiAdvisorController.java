@@ -34,14 +34,14 @@ public class AiAdvisorController {
         this.credentials = credentials;
     }
 
-    /** {@code service} is "gemini", "groq" or "other", for the list in Settings. */
+    /** {@code service} is "duesdesk", "gemini", "groq", "other" or "off", for the list in Settings. */
     public record Status(AiAdvisorService.Settings connection, String service, String host, boolean hasKey, String storeName) {}
 
     Status status() {
         AiAdvisorService.Settings settings = advisor.settings();
         AiCredentialStore.Connection saved = credentials.connection();
-        String service = settings.endpoint().equals(AiAdvisorService.GEMINI) ? "gemini" : settings.endpoint().equals(AiAdvisorService.GROQ) ? "groq" : "other";
-        return new Status(settings, service, URI.create(settings.endpoint()).getHost(), saved != null && saved.hasKey(), credentials.storeName());
+        String service = !settings.service().equals("own") && !settings.service().equals("server") ? settings.service() : settings.endpoint().equals(AiAdvisorService.GEMINI) ? "gemini" : settings.endpoint().equals(AiAdvisorService.GROQ) ? "groq" : "other";
+        return new Status(settings, service, settings.ready() ? URI.create(settings.endpoint()).getHost() : "", saved != null && saved.hasKey(), credentials.storeName());
     }
 
     /** Adds {@link #status()} to the two pages that show it, which DashboardController renders. */
@@ -61,24 +61,7 @@ public class AiAdvisorController {
 
     // ------------------------------------------------------------------ the conversation
 
-    public record Check(String amount, String purpose, String urgency, String budgetId) {}
-
     public record Question(String message) {}
-
-    @PostMapping("/advisor/check")
-    @ResponseBody
-    public ResponseEntity<AiAdvisorService.Answer> check(@RequestBody Check check, HttpSession session) {
-        double amount;
-        try {
-            amount = Double.parseDouble(NumberInputWebConfig.normalize(check.amount() == null ? "" : check.amount().replaceFirst("^\\s*\\$", "")));
-        } catch (NumberFormatException e) {
-            return ResponseEntity.badRequest().body(AiAdvisorService.Answer.refused(
-                    "Enter a valid amount; use commas only as thousands separators (for example, 1,000.00)."));
-        }
-        FinancialSnapshotService.Purchase purchase = new FinancialSnapshotService.Purchase(amount, check.purpose(),
-                check.urgency() == null ? "routine" : check.urgency(), check.budgetId());
-        return respond(() -> advisor.check(conversation(session), purchase, LocalDate.now()));
-    }
 
     @PostMapping("/advisor/ask")
     @ResponseBody
@@ -122,8 +105,9 @@ public class AiAdvisorController {
     // ------------------------------------------------------------------ the connection
 
     @PostMapping("/settings/advisor")
-    public synchronized String save(@RequestParam(defaultValue = "gemini") String service, @RequestParam(defaultValue = "") String endpoint,
+    public synchronized String save(@RequestParam(defaultValue = "duesdesk") String service, @RequestParam(defaultValue = "") String endpoint,
                                     @RequestParam(defaultValue = "") String model, @RequestParam(defaultValue = "") String apiKey, RedirectAttributes redirect) {
+        if (service.equals("duesdesk") || service.equals("off")) return choose(service, redirect);
         boolean other = !service.equals("gemini") && !service.equals("groq");
         String address = service.equals("gemini") ? AiAdvisorService.GEMINI : service.equals("groq") ? AiAdvisorService.GROQ : endpoint.strip().replaceAll("/+$", "");
         String name = !model.isBlank() ? model.strip() : service.equals("groq") ? AiAdvisorService.GROQ_MODEL : service.equals("gemini") ? AiAdvisorService.GEMINI_MODEL : "";
@@ -145,6 +129,17 @@ public class AiAdvisorController {
         return back(redirect, "Saved. Click Test Connection to check it.");
     }
 
+    private String choose(String service, RedirectAttributes redirect) {
+        try {
+            if (service.equals("off")) credentials.turnOff();
+            else credentials.clear();
+        } catch (Exception e) {
+            LoggerFactory.getLogger(AiAdvisorController.class).error("Could not change the AI connection", e);
+            return back(redirect, "That could not be saved on this computer. Check the application log.");
+        }
+        return back(redirect, service.equals("off") ? "The AI is off. The advisor answers on this computer only." : "Saved. The advisor needs no setup.");
+    }
+
     private static String origin(String address) {
         URI uri = URI.create(address);
         return uri.getScheme() + "://" + uri.getAuthority();
@@ -153,16 +148,6 @@ public class AiAdvisorController {
     @PostMapping("/settings/advisor/test")
     public String test(RedirectAttributes redirect) {
         return back(redirect, advisor.test());
-    }
-
-    @PostMapping("/settings/advisor/disconnect")
-    public synchronized String disconnect(RedirectAttributes redirect) {
-        try {
-            credentials.clear();
-            return back(redirect, "The AI connection was removed. The advisor answers by itself again.");
-        } catch (Exception e) {
-            return back(redirect, "The saved AI connection could not be removed.");
-        }
     }
 
     private static String back(RedirectAttributes redirect, String toast) {

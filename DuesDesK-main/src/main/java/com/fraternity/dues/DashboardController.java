@@ -265,7 +265,6 @@ public class DashboardController {
         }
         populateNumbers(expense, purpose, urgency, model);
         if (expenseParseError != null) {
-            model.addAttribute("expenseInput", expenseInput);
             model.addAttribute("expenseError", expenseParseError);
         }
         return "numbers";
@@ -278,17 +277,19 @@ public class DashboardController {
                 new FinancialOverviewService(store).snapshot(today);
         model.addAttribute("financialSnapshot", financialSnapshot);
         List<Member> members = store.getMembers();
-        model.addAttribute("budgets", store.getChairBudgets());
         model.addAttribute("metricGroups", metricGroups(members));
-        model.addAttribute("expensePurpose", purpose);
-        model.addAttribute("expenseUrgency", urgency);
         if (expense != null) {
-            model.addAttribute("expense", expense);
             if (Money.allowed(expense) && expense > 0) {
                 if (purpose.isBlank() || purpose.length() > 160) {
                     model.addAttribute("expenseError", "Describe the purchase in 1 to 160 characters.");
-                } else if (!Set.of("routine", "soon", "urgent", "emergency").contains(urgency)) {
-                    model.addAttribute("expenseError", "Choose a valid urgency level.");
+                } else {
+                    model.addAttribute("advisorQuestion", "Can we spend " + FinancialSnapshotService.money(expense) + " on " + purpose.trim() + "?"
+                            + switch (urgency) {
+                                case "soon" -> " We need it soon.";
+                                case "urgent" -> " It's urgent.";
+                                case "emergency" -> " It's an emergency.";
+                                default -> "";
+                            });
                 }
             } else {
                 model.addAttribute("expenseError", "Enter an expense amount greater than zero.");

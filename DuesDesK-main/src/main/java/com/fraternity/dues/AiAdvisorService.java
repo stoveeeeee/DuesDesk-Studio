@@ -60,6 +60,7 @@ public class AiAdvisorService {
             NUMBERS
             - DuesDesk has done all the math. Every number you write must be copied from the SNAPSHOT below. Never add, subtract, divide, \
             estimate or round, except that you may drop the cents.
+            - If they want to buy something and haven't said the price, ask what it costs.
             - If you need a number that is not in the snapshot, say you don't have it. Do not guess and do not work it out.
             - Follow the verdict in the snapshot: "fits" means yes, "tight" means yes but with a clear caution, "does not fit" means no or not yet. \
             For another amount, use the verdict beside that amount.
@@ -96,7 +97,7 @@ public class AiAdvisorService {
     }
 
     /**
-     * {@code source} is "ai" or "duesdesk"; {@code note} says why DuesDesk answered by itself when an AI is connected.
+     * {@code purchase} is set when this message asked about one. {@code source} is "ai" or "duesdesk"; {@code note} says why DuesDesk answered by itself when an AI is connected.
      * {@code snapshot} is exactly what the advisor was given.
      */
     public record Answer(boolean ok, String asked, String reply, List<String> followUps, String source, String note,
@@ -106,14 +107,17 @@ public class AiAdvisorService {
         }
     }
 
-    public record Settings(String endpoint, String model, boolean ready, boolean saved, boolean fromServer) {}
+    /** {@code service} is "duesdesk" (the shared one, no setup), "own" (a key or address someone entered), "server" or "off". */
+    public record Settings(String service, String endpoint, String model) {
+        public boolean ready() { return !service.equals("off"); }
+    }
 
     /** Why the AI's answer could not be used, in words for the treasurer. */
     private static final class Unusable extends Exception {
         Unusable(String message) { super(message); }
     }
 
-    private record Target(String endpoint, String model, String key) {}
+    private record Target(String service, String endpoint, String model, String key) {}
 
     private final FinancialSnapshotService snapshots;
     private final Store store;
@@ -138,11 +142,15 @@ public class AiAdvisorService {
         this.timeout = timeout;
         boolean proxy = proxyUrl != null && !proxyUrl.isBlank();
         String address = proxy ? proxyUrl.strip() : endpoint.strip();
-        if (!validEndpoint(address)) throw new IllegalArgumentException("ai.advisor.endpoint and ai.advisor.proxy-url must start with https://");
-        String key = apiKey == null || apiKey.isBlank() ? null : apiKey.strip();
-        // Without a key only a proxy can answer.
-        this.server = proxy || key != null ? new Target(address, model.strip(), key) : null;
+        if (!validEndpoint(address) || key(apiKey) != null && !validEndpoint(endpoint.strip())) throw new IllegalArgumentException("ai.advisor.endpoint and ai.advisor.proxy-url must start with https://");
+        String key = key(apiKey);
+        // Without a key only the shared service can answer.
+        this.server = key != null ? new Target("server", endpoint.strip(), model.strip(), key) : proxy ? new Target("duesdesk", address, "duesdesk", null) : null;
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    private static String key(String written) {
+        return written == null || written.isBlank() ? null : written.strip();
     }
 
     /** The chapter's figures and the key only ever go over HTTPS, or to a test server on this computer. */
@@ -157,15 +165,16 @@ public class AiAdvisorService {
 
     public Settings settings() {
         AiCredentialStore.Connection saved = credentials.connection();
-        if (saved != null) return new Settings(saved.endpoint(), saved.model(), true, true, false);
-        return server != null ? new Settings(server.endpoint(), server.model(), true, false, true) : new Settings(GEMINI, GEMINI_MODEL, false, false, false);
+        if (saved != null) return saved.off() ? new Settings("off", "", "") : new Settings("own", saved.endpoint(), saved.model());
+        return server != null ? new Settings(server.service(), server.endpoint(), server.model()) : new Settings("off", "", "");
     }
 
     private Target target() throws Unusable {
         AiCredentialStore.Connection saved = credentials.connection();
         if (saved == null) return server;
+        if (saved.off()) return null;
         try {
-            return new Target(saved.endpoint(), saved.model(), credentials.apiKey());
+            return new Target("own", saved.endpoint(), saved.model(), credentials.apiKey());
         } catch (Exception e) {
             throw new Unusable("The saved AI key can't be unlocked on this computer. Enter it again in Settings.");
         }
@@ -173,33 +182,16 @@ public class AiAdvisorService {
 
     // ------------------------------------------------------------------ the conversation
 
-    /** "Should we spend it?" Starts a new conversation about this purchase. */
-    Answer check(Conversation conversation, Purchase purchase, LocalDate today) {
-        String problem = snapshots.problem(purchase);
-        if (problem != null) return Answer.refused(problem);
-        synchronized (conversation) {
-            Snapshot snapshot = snapshots.build(purchase, List.of(), today);
-            conversation.turns.clear();
-            conversation.purchase = purchase;
-            String urgency = switch (purchase.urgency()) {
-                case "soon" -> " We need it soon.";
-                case "urgent" -> " It's urgent.";
-                case "emergency" -> " It's an emergency.";
-                default -> "";
-            };
-            String question = "Should we spend " + FinancialSnapshotService.money(purchase.amount()) + " on “%s”?" + urgency;
-            return answer(conversation, question.replace("%s", purchase.purpose().strip()), question.replace("%s", snapshot.proposedPurchase().description()),
-                    snapshot, true);
-        }
-    }
-
+    /** Answers one message. A purchase in it becomes the one the next questions are about. */
     Answer ask(Conversation conversation, String question, LocalDate today) {
         String typed = question == null ? "" : question.strip();
         if (typed.isEmpty()) return Answer.refused("Type a question first.");
         if (typed.length() > MAX_QUESTION) return Answer.refused("Keep your question under " + MAX_QUESTION + " characters.");
         synchronized (conversation) {
-            Snapshot snapshot = snapshots.build(conversation.purchase, AdvisorGuard.amounts(typed), today);
-            return answer(conversation, typed, NameScrubber.of(store).text(typed), snapshot, false);
+            Purchase purchase = PurchaseReader.read(typed, conversation.purchase, store.getChairBudgets());
+            if (purchase != null) conversation.purchase = purchase;
+            Snapshot snapshot = snapshots.build(conversation.purchase, purchase != null ? List.of() : AdvisorGuard.amounts(typed), today);
+            return answer(conversation, typed, NameScrubber.of(store).text(typed), snapshot, purchase != null);
         }
     }
 
@@ -234,7 +226,7 @@ public class AiAdvisorService {
         String source = reply == null ? "duesdesk" : "ai";
         if (reply == null) reply = purchaseCheck ? AdvisorSummary.purchase(snapshot) : AdvisorSummary.followUp(snapshot, sent);
         List<String> usual = AdvisorSummary.followUps(snapshot).stream().filter(question -> typed(conversation, sent).stream().noneMatch(question::equalsIgnoreCase)).toList();
-        Answer answer = new Answer(true, asked, reply, followUps.isEmpty() ? usual : followUps, source, note, snapshot.proposedPurchase(), figures);
+        Answer answer = new Answer(true, asked, reply, followUps.isEmpty() ? usual : followUps, source, note, purchaseCheck ? snapshot.proposedPurchase() : null, figures);
         conversation.turns.addLast(new Turn(asked, sent, answer));
         while (conversation.turns.size() > TURNS) conversation.turns.removeFirst();
         return answer;
@@ -318,7 +310,7 @@ public class AiAdvisorService {
             before = text;
             text = text.replaceFirst("(?i)^(?:certainly|absolutely|of course|great question|good question|i'd be happy to help|happy to help|here(?:'s| is) (?:a|the|your)[^.:!\\n]{0,60}(?:breakdown|summary|overview|analysis))\\s*[!.:,]+\\s*", "").strip();
         } while (!text.equals(before));
-        text = text.replaceAll("\\n[ \\t]*\\n\\s*", "\n\n");
+        text = text.replaceAll("\\n[ \\t]*\\n\\s*", "\n\n").replaceAll("(\\$\\d[\\d,]*\\.\\d)(?![\\dkKmM]|\\s(?:million|grand))", "$10"); // $132,155.2 has a cent missing
         return text.isEmpty() ? "" : text.substring(0, 1).toUpperCase(Locale.ROOT) + text.substring(1);
     }
 
@@ -352,7 +344,8 @@ public class AiAdvisorService {
         }
         if (response.statusCode() != 200) {
             log.warn("The AI service answered with status {}", response.statusCode());
-            throw new Unusable(refusal(response, target.key()));
+            // Nobody set the shared service up on this computer, so nobody can fix it here either.
+            throw new Unusable(target.service().equals("duesdesk") ? "The AI isn't available right now, so this answer is DuesDesk's own." : refusal(response, target.key()));
         }
         try {
             String content = mapper.readTree(response.body()).path("choices").path(0).path("message").path("content").asText("");
@@ -385,10 +378,11 @@ public class AiAdvisorService {
     String test() {
         try {
             Target target = target();
-            if (target == null) return "Save your AI key first.";
+            if (target == null) return "The AI is off.";
             ArrayNode messages = mapper.createArrayNode();
+            messages.addObject().put("role", "system").put("content", PROMPT + "\nThis is a connection test, so there is no snapshot.");
             messages.addObject().put("role", "user").put("content", "Return only this JSON object: {\"reply\": \"Connected\", \"followUps\": []}");
-            return parse(post(target, messages)) != null ? "Connected. The advisor will use " + target.model() + "."
+            return parse(post(target, messages)) != null ? target.service().equals("duesdesk") ? "Connected." : "Connected. The advisor will use " + target.model() + "."
                     : "The service answered, but not in a way DuesDesk can read. Try another model.";
         } catch (Unusable e) {
             return e.getMessage().replace(", so this answer is DuesDesk's own", "");
