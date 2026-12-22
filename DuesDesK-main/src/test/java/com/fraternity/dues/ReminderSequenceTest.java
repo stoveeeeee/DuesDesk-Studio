@@ -138,7 +138,7 @@ class ReminderSequenceTest {
                 "Insurance", "Acme", "MANUAL", List.of(), today.toString());
         store.saveRecurringBill(bill);
 
-        NotificationService notifications = new NotificationService(store, null);
+        NotificationService notifications = new NotificationService(store, null, null);
         List<NotificationService.Alert> alerts = notifications.currentAlerts(today);
         assertTrue(alerts.stream().anyMatch(alert -> alert.title().equals("1 installment is due today")));
         assertTrue(alerts.stream().anyMatch(alert -> alert.title().equals("House insurance is due tomorrow")));

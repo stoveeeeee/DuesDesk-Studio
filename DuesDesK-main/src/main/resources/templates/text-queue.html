@@ -57,6 +57,7 @@
         <div id="tqMessageField">
             <label class="form-label-fintech" for="tqMessage" id="tqMessageLabel">Message</label>
             <textarea id="tqMessage" class="form-control" rows="6" maxlength="1600"></textarea>
+            <div class="tq-meta mt-1" id="tqCredits" hidden></div>
         </div>
         <div class="tq-actions" id="tqActions">
             <a class="btn btn-fintech-primary tq-wide" id="tqOpen" href="#"><i class="bi bi-chat-dots" aria-hidden="true"></i><span id="tqOpenLabel">Open in Messages</span></a>
@@ -172,6 +173,30 @@
         if (on) $('tqQr').scrollIntoView({ block: 'nearest' });
     }
 
+    // Counts the way TextCredits.java does, so the two must change together.
+    var PLAIN = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà', DOUBLE = '^{}\\[~]|€';
+    function creditsFor(text) {
+        if (!text.trim()) return 0;
+        var size = 0;
+        for (var i = 0; i < text.length; i++) {
+            if (PLAIN.indexOf(text[i]) !== -1) size++;
+            else if (DOUBLE.indexOf(text[i]) !== -1) size += 2;
+            else return text.length <= 70 ? 1 : Math.ceil(text.length / 67);
+        }
+        return size <= 160 ? 1 : Math.ceil(size / 153);
+    }
+    function showCredits() {
+        var box = $('tqCredits');
+        box.hidden = !queue.autoSend;
+        if (box.hidden) return;
+        var one = creditsFor(message.value), waiting = 0, total = 0;
+        state.forEach(function (item, i) { if (!item.logged) { waiting++; total += i === at ? one : creditsFor(textFor(i)); } });
+        var left = queue.creditsLeft, known = left !== null && left !== undefined;
+        box.textContent = 'Sending automatically uses about ' + one + (one === 1 ? ' credit' : ' credits')
+            + (waiting > 1 ? ', ' + total + ' for all ' + waiting : '') + (known ? '. ' + left.toLocaleString('en-US') + ' left.' : '.');
+        box.classList.toggle('text-danger', known && left < (waiting > 1 ? total : one));
+    }
+
     /** Everything that depends on the words in the message box. */
     function syncLinks() {
         var person = queue.recipients[at], empty = !message.value.trim();
@@ -180,6 +205,7 @@
             button.classList.toggle('disabled', empty);
             if (button.tagName === 'BUTTON') button.disabled = empty; else button.setAttribute('aria-disabled', String(empty));
         });
+        showCredits();
         drawQr();
     }
 
@@ -286,6 +312,7 @@
         return post('/text-queue/send', payload(i, 'SENT')).then(function (result) {
             if (result.ok && queue === mine) logged(i, result.message); // The panel may have been closed meanwhile.
             if (result.credits) credits = result.credits;
+            if (result.creditsLeft !== null && result.creditsLeft !== undefined && queue === mine) queue.creditsLeft = result.creditsLeft;
             return result;
         });
     }

@@ -279,6 +279,26 @@ public class SmsService {
         return quotaRemaining == null ? "" : " " + TextbeltSmsProvider.credits(quotaRemaining) + ".";
     }
 
+    /** Credits left with the texting service, or null when none is on or it has not said yet. */
+    public Credits credits() {
+        SmsProvider.Quota quota = isLiveConfigured() ? provider.lastQuota() : null;
+        return quota == null ? null : new Credits(quota.remaining(), store.getSettings().lowCreditWarning());
+    }
+
+    public record Credits(int left, int warnAt) {
+        public boolean isLow() { return left <= warnAt; }
+        /** "38 Textbelt credits left". */
+        public String getLabel() { return (isLow() && left > 0 ? "Only " : "") + TextbeltSmsProvider.credits(left); }
+    }
+
+    /** Asks the service about credits when the last answer is over an hour old, so a warning doesn't wait for a text to fail. */
+    @org.springframework.scheduling.annotation.Scheduled(initialDelayString = "${sms.credit-check.delay:15000}", fixedDelay = 300_000)
+    public void refreshCredits() {
+        if (!isLiveConfigured()) return;
+        SmsProvider.Quota quota = provider.lastQuota();
+        if (quota == null || quota.at().isBefore(LocalDateTime.now().minusHours(1))) provider.checkQuota();
+    }
+
     /** True when an SMS provider is on. The text queue works either way. */
     public boolean isLiveConfigured() {
         return provider != null && provider.isConfigured();

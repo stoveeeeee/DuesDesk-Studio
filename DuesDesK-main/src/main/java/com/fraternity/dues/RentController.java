@@ -48,6 +48,7 @@ public class RentController {
         model.addAttribute("reminderRecipientCount", eligibleForReminder.size());
         model.addAttribute("reminderBalanceTotal", eligibleForReminder.stream().mapToDouble(Resident::getBalanceDue).sum());
         model.addAttribute("liveSmsEnabled", smsService.isLiveConfigured());
+        model.addAttribute("smsCredits", smsService.credits());
         model.addAttribute("settings", store.getSettings());
         model.addAttribute("unmutedResidentCount", residents.stream().filter(resident -> !resident.isMuteReminders()).count());
         // Roster members for the "Linked member" picker, and names for showing who each resident is linked to.

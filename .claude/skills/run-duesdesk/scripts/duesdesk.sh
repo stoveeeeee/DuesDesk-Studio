@@ -47,7 +47,7 @@ launch() { # port, "keep" to reuse the data already there
     fi
     # Texts can only reach a stand-in Textbelt server on this computer (sms-settings.spec.js runs one), never the real one.
     (cd "$APP" && SMS_SIMULATION_MODE=true TEXTBELT_BASE_URL="http://127.0.0.1:$((port + 1000))" exec "$JAVA_HOME/bin/java" -cp "target/classes:$(cat "$WORK/classpath")" com.fraternity.dues.App \
-        "--server.port=$port" "--store.file.path=$store" --app.rate-limit.requests-per-minute=100000 >"$WORK/$port.log" 2>&1) &
+        "--server.port=$port" "--store.file.path=$store" --app.rate-limit.requests-per-minute=100000 --sms.credit-check.delay=86400000 >"$WORK/$port.log" 2>&1) &
     echo $! >"$WORK/$port.pid"
     for _ in $(seq 120); do curl -fs -o /dev/null "http://127.0.0.1:$port/health" && return 0; sleep .5; done
     echo "The app did not start on $port:" >&2; tail -20 "$WORK/$port.log" >&2; return 1

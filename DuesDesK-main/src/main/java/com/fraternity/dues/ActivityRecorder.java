@@ -43,7 +43,8 @@ final class ActivityRecorder {
             Map.entry("officerReviewSince", "Officer review"), Map.entry("officerReviewReason", "Review reason"),
             Map.entry("pastDueSince", "Past due since"), Map.entry("smsTemplate", "Friendly reminder text"), Map.entry("textQueueTemplate", "Text queue message"),
             Map.entry("autoSendEnabled", "Automatic reminders"), Map.entry("ihqBillAmount", "IHQ bill"),
-            Map.entry("ihqStartDate", "IHQ start date"), Map.entry("reconciliationStatus", "Reconciliation"),
+            Map.entry("ihqStartDate", "IHQ start date"),
+            Map.entry("ihqDueDate", "IHQ due date"), Map.entry("smsLowCredits", "Low-credit warning"), Map.entry("reconciliationStatus", "Reconciliation"),
             Map.entry("reconciledMemberId", "Matched member"), Map.entry("chairMemberId", "Chair member"),
             Map.entry("budgetCap", "Budget cap"), Map.entry("paymentPlan", "Payment plan"), Map.entry("membershipStatus", "Roster"), Map.entry("linkedMemberId", "Linked member"));
 

@@ -39,6 +39,7 @@ public class NotificationService {
                 case "bill" -> "bi-receipt";
                 case "installment" -> "bi-calendar-check";
                 case "backup" -> "bi-cloud-slash";
+                case "credits" -> "bi-chat-dots";
                 default -> "bi-bell";
             };
         }
@@ -51,11 +52,13 @@ public class NotificationService {
 
     private final Store store;
     private final CloudBackupService backups;
+    private final SmsService sms;
     private volatile DesktopNotifier notifier;
 
-    public NotificationService(Store store, CloudBackupService backups) {
+    public NotificationService(Store store, CloudBackupService backups, SmsService sms) {
         this.store = store;
         this.backups = backups;
+        this.sms = sms;
     }
 
     public void setNotifier(DesktopNotifier notifier) {
@@ -70,10 +73,24 @@ public class NotificationService {
     public List<Alert> currentAlerts(LocalDate today) {
         AppSettings settings = store.getSettings();
         List<Alert> alerts = new ArrayList<>();
+        creditAlert(today).ifPresent(alerts::add);
         if (settings.isNotifyBackup()) backupAlert(settings).ifPresent(alerts::add);
         if (settings.isNotifyInstallments()) installmentAlert(today).ifPresent(alerts::add);
         if (settings.isNotifyBills()) alerts.addAll(billAlerts(settings, today));
         return alerts;
+    }
+
+    /** Only while Automated SMS is on. Low credits are mentioned once a month; none left, every day until there are some. */
+    private Optional<Alert> creditAlert(LocalDate today) {
+        SmsService.Credits credits = sms == null ? null : sms.credits();
+        if (credits == null || !credits.isLow()) return Optional.empty();
+        if (credits.left() <= 0) {
+            return Optional.of(new Alert("credits:out:" + today, "credits", "No texting credits left",
+                    "Automatic reminders can't go out until you buy more from Textbelt. The text queue still works.",
+                    "/settings#messaging", "danger"));
+        }
+        return Optional.of(new Alert("credits:low:" + java.time.YearMonth.from(today), "credits", credits.getLabel(),
+                "Automatic reminders stop when they run out. Buy more from Textbelt.", "/settings#messaging", "warning"));
     }
 
     private Optional<Alert> backupAlert(AppSettings settings) {

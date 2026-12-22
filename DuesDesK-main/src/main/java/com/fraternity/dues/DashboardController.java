@@ -62,10 +62,19 @@ public class DashboardController {
         return Member.normalizeMembershipStatus(group);
     }
 
+    public String dashboard(int page, String sort, String group, Model model) {
+        return dashboard(page, sort, group, false, model);
+    }
+
+    /**
+     * {@code all} adds the rows from every other page of each roster, marked as beyond the page. The page asks for them
+     * the first time someone searches or filters, so that covers the whole roster.
+     */
     @GetMapping("/")
     public String dashboard(@RequestParam(name = "page", defaultValue = "1") int page,
                             @RequestParam(name = "sort", required = false) String sort,
-                            @RequestParam(name = "group", required = false) String group, Model model) {
+                            @RequestParam(name = "group", required = false) String group,
+                            @RequestParam(name = "all", defaultValue = "false") boolean all, Model model) {
         String rosterGroup = rosterGroup(group);
         // Automatic bills that have come due are recorded first, so the numbers and reminders below are current.
         store.processRecurringBills(LocalDate.now());
@@ -88,7 +97,8 @@ public class DashboardController {
         List<Member> members = groupMembers.subList(firstIndex, Math.min(firstIndex + pageSize, groupMembers.size()));
         // The page also carries each other roster's first page, so switching Members / Inactive / Alumni happens in
         // place without reloading. The chosen roster keeps the requested page.
-        List<Member> ledgerMembers = new ArrayList<>(members);
+        List<Member> ledgerMembers = new ArrayList<>(all ? groupMembers : members);
+        Set<String> beyondPage = new java.util.HashSet<>();
         Map<String, RosterPage> rosterPages = new LinkedHashMap<>();
         for (String status : Member.MEMBERSHIP_STATUSES) {
             List<Member> list = allMembers.stream().filter(member -> status.equals(member.getMembershipStatus())).toList();
@@ -96,7 +106,11 @@ public class DashboardController {
             int shownPage = status.equals(rosterGroup) ? currentPage : 1;
             int first = (shownPage - 1) * pageSize;
             int last = Math.min(first + pageSize, list.size());
-            if (!status.equals(rosterGroup)) ledgerMembers.addAll(list.subList(first, last));
+            if (!status.equals(rosterGroup)) ledgerMembers.addAll(all ? list : list.subList(first, last));
+            if (all) {
+                list.subList(0, first).forEach(member -> beyondPage.add(member.getId()));
+                list.subList(last, list.size()).forEach(member -> beyondPage.add(member.getId()));
+            }
             rosterPages.put(status, new RosterPage(status, shownPage, pages, list.size(), first + 1, last));
         }
         Map<String, List<PaymentMonth>> paymentHistoryByMember = new LinkedHashMap<>();
@@ -145,6 +159,7 @@ public class DashboardController {
         model.addAttribute("rosterGroups", groupCounts);
         model.addAttribute("rosterPages", rosterPages);
         model.addAttribute("ledgerMembers", ledgerMembers);
+        model.addAttribute("beyondPage", beyondPage);
         model.addAttribute("hasPreviousPage", currentPage > 1);
         model.addAttribute("hasNextPage", currentPage < totalPages);
         model.addAttribute("paymentHistoryByMember", paymentHistoryByMember);
@@ -162,6 +177,7 @@ public class DashboardController {
         model.addAttribute("smsLogs", store.getSmsLogs());
         model.addAttribute("smsRemainingToday", store.getSmsRemainingToday());
         model.addAttribute("liveSmsEnabled", smsService.isLiveConfigured());
+        model.addAttribute("smsCredits", smsService.credits());
         List<SmsService.ReminderCandidate> reminderPreview = smsService.reminderPreview();
         model.addAttribute("reminderPreview", reminderPreview);
         model.addAttribute("reminderPreviewTotal", reminderPreview.stream()
@@ -360,6 +376,7 @@ public class DashboardController {
     @PostMapping("/ihq-bill")
     public synchronized String updateIhqBill(@RequestParam double amount,
                                              @RequestParam(defaultValue = "") String startDate,
+                                             @RequestParam(defaultValue = "") String dueDate,
                                              RedirectAttributes redirect) {
         if (!Double.isFinite(amount) || amount < 0) {
             redirect.addFlashAttribute("toast", "Enter an IHQ bill amount of zero or more.");
@@ -373,9 +390,22 @@ public class DashboardController {
                 return "redirect:/";
             }
         }
+        if (!dueDate.isBlank()) {
+            try {
+                if (!startDate.isBlank() && LocalDate.parse(dueDate).isBefore(LocalDate.parse(startDate))) {
+                    redirect.addFlashAttribute("toast", "The IHQ due date must be on or after the semester start date.");
+                    return "redirect:/";
+                }
+                LocalDate.parse(dueDate);
+            } catch (DateTimeParseException e) {
+                redirect.addFlashAttribute("toast", "Choose a valid IHQ due date.");
+                return "redirect:/";
+            }
+        }
         synchronized (store) {
             store.getSettings().setIhqBillAmount(amount);
             store.getSettings().setIhqStartDate(startDate);
+            store.getSettings().setIhqDueDate(dueDate);
             store.save();
         }
         redirect.addFlashAttribute("toast", "IHQ semester bill updated.");
@@ -1021,7 +1051,7 @@ public class DashboardController {
     public record DashStat(String key, String group, String name, String value, String sub,
                            Double progress, String icon, String tone) {}
 
-    private static final List<String> DEFAULT_DASH_STATS = List.of("inflow", "balance", "pastdue", "rate", "ihq");
+    private static final List<String> DEFAULT_DASH_STATS = AppSettings.DEFAULT_DASHBOARD_STATS;
 
     private static String slug(String name) {
         return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
@@ -1049,6 +1079,7 @@ public class DashboardController {
                 ihq.bill() > 0 ? percent(ihq.percent()) : "—",
                 ihq.bill() > 0 ? money(ihq.paidOff()) + " of " + money(ihq.bill()) : "Set the semester bill to start tracking",
                 ihq.bill() > 0 ? ihq.percent() : null, "bi-pencil", "blue"));
+        catalog.add(ihqSavingsStat(g, ihq, SpendingAdvisor.ihqSavings(ihq, settings.getIhqDueDate(), LocalDate.now())));
         catalog.add(new DashStat("member-count", g, "Members on Roster", Long.toString(all.size()),
                 "Current roster size", null, "bi-people", "slate"));
         // Inactive and Alumni dues are tracked apart from active Members: for each, the collection rate (the same
@@ -1078,6 +1109,26 @@ public class DashboardController {
             }
         }
         return catalog;
+    }
+
+    private DashStat ihqSavingsStat(String group, SpendingAdvisor.IhqProgress ihq, SpendingAdvisor.IhqSavings savings) {
+        String value = money(savings.monthly());
+        String sub;
+        if (!(ihq.bill() > 0)) {
+            value = "—";
+            sub = "Set the semester bill and its due date";
+        } else if (!Money.positive(savings.remaining())) {
+            sub = "Dues collected already cover the bill";
+        } else if (savings.due() == null) {
+            value = "—";
+            sub = "Add the bill's due date to see an amount";
+        } else {
+            String due = PaymentPlans.shortDate(savings.due(), LocalDate.now());
+            sub = savings.months() == 0 ? "Was due " + due + ". This much is still to be covered"
+                    : savings.months() == 1 ? "To have the rest of the bill by " + due
+                    : "For " + savings.months() + " months. " + money(savings.remaining()) + " still to cover by " + due;
+        }
+        return new DashStat("ihq-monthly", group, "Set Aside Monthly for IHQ", value, sub, null, "bi-piggy-bank", "blue");
     }
 
     @PostMapping("/dashboard-stats")

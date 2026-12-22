@@ -20,10 +20,12 @@ public class SmsSettingsController {
 
     private final SmsCredentialStore credentials;
     private final SmsProvider provider;
+    private final Store store;
 
-    public SmsSettingsController(SmsCredentialStore credentials, SmsProvider provider) {
+    public SmsSettingsController(SmsCredentialStore credentials, SmsProvider provider, Store store) {
         this.credentials = credentials;
         this.provider = provider;
+        this.store = store;
     }
 
     Status status() {
@@ -48,11 +50,13 @@ public class SmsSettingsController {
     }
 
     @PostMapping("/settings/sms")
-    public synchronized String save(@RequestParam(defaultValue = "") String apiKey, @RequestParam(defaultValue = "false") boolean enabled, RedirectAttributes redirect) {
+    public synchronized String save(@RequestParam(defaultValue = "") String apiKey, @RequestParam(defaultValue = "false") boolean enabled,
+                                    @RequestParam(required = false) Integer lowCredits, RedirectAttributes redirect) {
         String key = apiKey.trim();
         if (key.isEmpty() && credentials.connection() == null) return back(redirect, "Enter your Textbelt API key.");
         if (!key.isEmpty() && !key.matches("[\\x21-\\x7E]{8,256}")) return back(redirect, "That doesn't look like an API key. Copy it again from Textbelt.");
         if (key.endsWith(TextbeltSmsProvider.TEST_ENDING)) return back(redirect, "Enter the key without _test. DuesDesk adds that itself when you test the connection.");
+        if (lowCredits != null && !saveLowCredits(lowCredits)) return back(redirect, "The low-credit warning could not be saved. Check the application log.");
         try {
             credentials.save(key.isEmpty() ? null : key.toCharArray(), enabled);
             if (!key.isEmpty()) provider.forgetQuota();
@@ -63,6 +67,22 @@ public class SmsSettingsController {
         }
         return back(redirect, enabled ? "Automated SMS is on. Click Test Connection to check it."
                 : "Saved. Automated SMS is off.");
+    }
+
+    private boolean saveLowCredits(int lowCredits) {
+        synchronized (store) {
+            AppSettings settings = store.getSettings();
+            Integer previous = settings.getSmsLowCredits();
+            if (lowCredits == settings.lowCreditWarning()) return true;
+            settings.setSmsLowCredits(lowCredits);
+            try {
+                store.save();
+                return true;
+            } catch (IllegalStateException e) {
+                settings.setSmsLowCredits(previous);
+                return false;
+            }
+        }
     }
 
     @PostMapping("/settings/sms/test")

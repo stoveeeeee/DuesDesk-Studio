@@ -44,7 +44,8 @@ public class TextQueueService {
 
     public record Skipped(String name, String reason) {}
 
-    public record Queue(String template, String defaultTemplate, boolean autoSend, int remainingToday,
+    /** {@code creditsLeft} is null while Automated SMS is off, or until the service has said. */
+    public record Queue(String template, String defaultTemplate, boolean autoSend, int remainingToday, Integer creditsLeft,
                         List<Recipient> recipients, List<Skipped> skipped) {}
 
     /** One text that went out. {@code how} is OPENED (handed to Messages) or SENT (marked sent by hand). */
@@ -74,8 +75,9 @@ public class TextQueueService {
                 if (problem == null) recipients.add(recipient(resident, request));
                 else skipped.add(new Skipped(resident.getName(), problem));
             }
+            SmsService.Credits credits = smsService.credits();
             return new Queue(store.getSettings().getTextQueueTemplate(), DEFAULT_TEMPLATE, smsService.isLiveConfigured(),
-                    store.getSmsRemainingToday(), recipients, skipped);
+                    store.getSmsRemainingToday(), credits == null ? null : credits.left(), recipients, skipped);
         }
     }
 
@@ -189,9 +191,9 @@ public class TextQueueService {
      * What one automatic send came to. {@code next} tells a list what to do: "go" on, "skip" a phone number that can't be
      * texted, or "stop". {@code credits} is what is left, or "" when unknown.
      */
-    public record AutoSent(boolean ok, String message, String next, String credits) {
+    public record AutoSent(boolean ok, String message, String next, String credits, Integer creditsLeft) {
         static AutoSent refused(String message) {
-            return new AutoSent(false, message, "stop", "");
+            return new AutoSent(false, message, "stop", "", null);
         }
     }
 
@@ -213,7 +215,7 @@ public class TextQueueService {
         }
         String next = outcome.stop() ? "stop" : outcome.sent() ? "go" : outcome.problem() == SmsProvider.Problem.NUMBER ? "skip" : "stop";
         return new AutoSent(outcome.sent(), outcome.sent() ? textedLabel(LocalDateTime.now().toString(), "") : outcome.outcome(), next,
-                outcome.quotaRemaining() == null ? "" : TextbeltSmsProvider.credits(outcome.quotaRemaining()) + ".");
+                outcome.quotaRemaining() == null ? "" : TextbeltSmsProvider.credits(outcome.quotaRemaining()) + ".", outcome.quotaRemaining());
     }
 
     private static List<PaymentInstallment> installments(Member member, Sent sent) {

@@ -49,6 +49,23 @@ public final class SpendingAdvisor {
         return new IhqProgress(bill, paidOff, bill - paidOff, paidOff / bill * 100);
     }
 
+    /**
+     * What to put aside each month so the rest of the IHQ bill is ready by its due date. {@code months} is 0 when there
+     * is nothing to spread: no bill, no due date, nothing left, or a due date that has passed.
+     */
+    public record IhqSavings(double monthly, int months, LocalDate due, double remaining) {}
+
+    public static IhqSavings ihqSavings(IhqProgress progress, String dueDate, LocalDate today) {
+        LocalDate due = parseDate(dueDate);
+        double remaining = Money.cents(progress.remaining());
+        if (due == null || !Money.positive(remaining) || due.isBefore(today)) return new IhqSavings(remaining, 0, due, remaining);
+        // A part of a month counts as one, so the last amount is set aside before the bill is due, never after.
+        long months = java.time.temporal.ChronoUnit.MONTHS.between(today, due);
+        if (today.plusMonths(months).isBefore(due) || months == 0) months++;
+        // Rounded up to the cent, so the amounts never add up to less than the bill.
+        return new IhqSavings(Math.ceil(remaining / months * 100 - 1e-6) / 100, (int) months, due, remaining);
+    }
+
     /** Average of monthly dues receipts across months with payments; falls back to this month's inflow. */
     public static double averageMonthlyIncome(List<Member> members) {
         Map<YearMonth, Double> byMonth = new HashMap<>();

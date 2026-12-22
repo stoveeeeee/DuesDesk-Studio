@@ -159,6 +159,9 @@
                             <label class="form-check-label fw-semibold small" for="smsEnabled">Send texts automatically</label>
                         </div>
                         <p class="small text-muted mb-2">If your reminder templates include payment URLs (Venmo/Cash App links), whitelist your key at <a href="https://textbelt.com/whitelist" target="_blank" rel="noopener" data-external-link>textbelt.com/whitelist</a> first. Keep messages under 160 characters (no emojis) to use 1 credit per text.</p>
+                        <label class="small text-muted d-flex flex-wrap align-items-center gap-2 mb-2" for="smsLowCredits">Warn me when I have
+                            <input id="smsLowCredits" name="lowCredits" type="number" min="0" max="10000" step="1" class="form-control form-control-sm tabular-nums" style="width:5.5rem" th:value="${settings.lowCreditWarning()}" required>
+                            credits or fewer left</label>
                         <p class="small text-muted" id="smsKeyNote" th:if="${sms != null}">The key is encrypted on this computer with a key kept in <span th:text="${sms.storeName()}">the system key store</span>. It is never included in exports or backups.</p>
                         <div class="d-flex flex-wrap align-items-center gap-2">
                             <button type="submit" class="btn btn-fintech-primary btn-sm">Save</button>
@@ -168,7 +171,7 @@
                             </th:block>
                             <button type="submit" th:if="${sms != null and sms.saved()}" form="smsDisconnectForm" class="btn btn-outline-danger btn-sm">Remove key</button>
                             <th:block th:if="${sms != null and sms.quota() != null}">
-                                <span class="badge-status tabular-nums" id="smsQuota" th:classappend="${sms.quota().remaining() > 0} ? ' badge-paid' : ' badge-delinquent'"
+                                <span class="badge-status tabular-nums" id="smsQuota" th:classappend="${sms.quota().remaining() <= 0} ? ' badge-delinquent' : (${sms.quota().remaining() <= settings.lowCreditWarning()} ? ' badge-warning' : ' badge-paid')"
                                       th:text="|${#numbers.formatInteger(sms.quota().remaining(), 1, 'COMMA')} ${sms.quota().remaining() == 1 ? 'credit' : 'credits'} left|"></span>
                                 <span class="small text-muted tabular-nums" th:text="|as of ${#temporals.format(sms.quota().at(), 'h:mm a')}|"></span>
                             </th:block>

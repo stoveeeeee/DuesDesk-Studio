@@ -585,6 +585,49 @@ class DashboardControllerTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void searchingGetsEveryPageOfEveryRoster() {
+        Store store = mock(Store.class);
+        List<Member> roster = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            Member member = new Member("m" + i, "Member " + i, "555", 10, 0, 0, "Payment Plan", "Never", false);
+            if (i >= 30) member.setMembershipStatus(Member.ALUMNI);
+            roster.add(member);
+        }
+        when(store.getMembers()).thenReturn(roster);
+        when(store.getSettings()).thenReturn(new AppSettings());
+        when(store.getSmsLogs()).thenReturn(List.of());
+        when(store.getFlowEntries()).thenReturn(List.of());
+        DashboardController controller = new DashboardController(store, new SmsService(store));
+
+        Model page = new ExtendedModelMap();
+        controller.dashboard(2, null, null, false, page);
+        assertEquals(5 + 25, ((List<Member>) page.getAttribute("ledgerMembers")).size());
+        assertEquals(java.util.Set.of(), page.getAttribute("beyondPage"));
+
+        Model all = new ExtendedModelMap();
+        controller.dashboard(2, null, null, true, all);
+        assertEquals(60, ((List<Member>) all.getAttribute("ledgerMembers")).stream().distinct().count());
+        assertEquals(60, ((List<Member>) all.getAttribute("ledgerMembers")).size());
+        java.util.Set<String> beyond = (java.util.Set<String>) all.getAttribute("beyondPage");
+        assertEquals(25 + 5, beyond.size(), "the page being looked at stays the same");
+        assertTrue(beyond.contains("m0") && !beyond.contains("m25") && !beyond.contains("m30") && beyond.contains("m59"));
+        assertEquals(2, all.getAttribute("currentPage"));
+    }
+
+    @Test
+    void dashboardBoxesChosenBeforeTheIhqSavingsBoxAreKept() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        AppSettings old = json.readValue("{\"dashboardStats\":[\"rate\",\"ihq\",\"balance\",\"pastdue\",\"inflow\"]}", AppSettings.class);
+        assertEquals(List.of("rate", "ihq", "balance", "pastdue", "inflow", "ihq-monthly"), old.getDashboardStats());
+        String saved = json.writeValueAsString(old);
+        assertTrue(!saved.contains("ihqDueDate") && !saved.contains("smsLowCredits") && !saved.contains("lowCreditWarning"), "unset options are left out");
+        assertEquals(20, old.lowCreditWarning());
+        old.setSmsLowCredits(0);
+        assertEquals(0, json.readValue(json.writeValueAsString(old), AppSettings.class).lowCreditWarning());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void theLedgerShowsOneRosterAtATimeWhileTotalsCoverEveryone() {
         Store store = mock(Store.class);
         Member active = new Member("a", "Active Member", "1", 100, 0, 0, "Payment Plan", "Never", false);
