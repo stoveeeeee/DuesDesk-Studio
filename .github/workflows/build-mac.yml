@@ -28,14 +28,26 @@ jobs:
       run:
         working-directory: DuesDesK-main   # the app lives in a subfolder of the repo
     steps:
-      - uses: actions/checkout@v4
+      # This repository only allows actions it owns, so these steps use plain commands and tools the build machine already has.
+      - name: Get the code
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh repo clone "$GITHUB_REPOSITORY" .
+          git checkout --quiet "$GITHUB_SHA"
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: maven
-          cache-dependency-path: DuesDesK-main/pom.xml
+      - name: Find JDK 25
+        run: |
+          jdk="${JAVA_HOME_25_arm64:-${JAVA_HOME_25_X64:-}}"
+          if [ -z "$jdk" ]; then
+            brew install --cask temurin@25
+            jdk=$(/usr/libexec/java_home -v 25)
+          fi
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
+          "$jdk/bin/java" -version
 
       # Building on a Mac makes Maven pull the macOS JavaFX natives
       - name: Build jar
@@ -59,10 +71,19 @@ jobs:
             --dest installers
           mv "installers/DuesDesk-$VERSION.dmg" "installers/DuesDesk-$VERSION-${{ matrix.arch }}.dmg"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DuesDesk-mac-${{ matrix.arch }}
-          path: DuesDesK-main/installers/*.dmg
+      # Opens the packaged app from the .dmg with an empty data folder: it must create its data file and stay open.
+      - name: Check that the app starts
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" installers/*.dmg
+          export STORE_FILE_PATH="$RUNNER_TEMP/check/store.json"
+          "$RUNNER_TEMP/dmg/DuesDesk.app/Contents/MacOS/DuesDesk" > "$RUNNER_TEMP/app.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 60); do [ -f "$STORE_FILE_PATH" ] && break; sleep 1; done
+          sleep 10
+          if [ ! -f "$STORE_FILE_PATH" ] || ! kill -0 $pid; then cat "$RUNNER_TEMP/app.log"; exit 1; fi
+          kill $pid
+          ls -l installers
+          shasum -a 256 installers/*
 
       - name: Attach to release
         if: github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/')

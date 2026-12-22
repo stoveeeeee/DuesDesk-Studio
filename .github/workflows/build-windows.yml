@@ -19,14 +19,27 @@ jobs:
       run:
         working-directory: DuesDesK-main   # the app lives in a subfolder of the repo
     steps:
-      - uses: actions/checkout@v4
+      # This repository only allows actions it owns, so these steps use plain commands and tools the build machine already has.
+      - name: Get the code
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh repo clone "$GITHUB_REPOSITORY" .
+          git checkout --quiet "$GITHUB_SHA"
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: maven
-          cache-dependency-path: DuesDesK-main/pom.xml
+      - name: Find JDK 25
+        shell: pwsh
+        run: |
+          $jdk = $env:JAVA_HOME_25_X64
+          if (-not $jdk) {
+            choco install temurin25 -y --no-progress
+            $jdk = (Get-ChildItem "C:\Program Files\Eclipse Adoptium\jdk-25*" | Select-Object -First 1).FullName
+          }
+          Add-Content $env:GITHUB_ENV "JAVA_HOME=$jdk"
+          Add-Content $env:GITHUB_PATH "$jdk\bin"
+          & "$jdk\bin\java.exe" -version
 
       # jpackage needs WiX 3.x to build .exe/.msi installers on Windows
       - name: Install WiX Toolset
@@ -73,12 +86,18 @@ jobs:
             --dest portable
           Compress-Archive -Path portable/DuesDesk -DestinationPath DuesDesk-portable.zip
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DuesDesk-windows
-          path: |
-            DuesDesK-main/installers/*.exe
-            DuesDesK-main/DuesDesk-portable.zip
+      # Opens the portable app with an empty data folder: it must create its data file and stay open.
+      - name: Check that the app starts
+        shell: pwsh
+        run: |
+          $env:STORE_FILE_PATH = "$env:RUNNER_TEMP\check\store.json"
+          $app = Start-Process portable\DuesDesk\DuesDesk.exe -PassThru
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $env:STORE_FILE_PATH); $i++) { Start-Sleep 1 }
+          Start-Sleep 10
+          if (-not (Test-Path $env:STORE_FILE_PATH) -or $app.HasExited) { throw 'The packaged app did not start.' }
+          taskkill /PID $app.Id /T /F
+          Get-FileHash installers\*.exe, DuesDesk-portable.zip | Format-List
+          Get-ChildItem installers, DuesDesk-portable.zip
 
       - name: Attach to release
         if: github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/')
