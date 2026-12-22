@@ -1108,6 +1108,12 @@
     .list-row + .list-row { position: relative; }
     .list-row + .list-row::before { content: ''; position: absolute; left: 16px; right: 16px; top: 0; height: 1px; background: var(--border-subtle); }
     .list-row:hover + .list-row::before, .list-row:hover::before { opacity: 0; }
+    /* A name of any length stays in its own space instead of covering the buttons or pushing columns off the page. */
+    .list-row > .row-id { flex: 1 1 auto; overflow: hidden; }
+    .list-row > .row-id > .min-w-0 { min-width: 0; }
+    .member-row .row-id .member-name, .member-row .row-id .member-phone { max-width: 22rem; overflow: hidden; overflow-wrap: break-word; }
+    .member-row .row-id .member-name { max-height: 2.5em; }
+    .member-row .row-id .member-phone { max-height: 1.3em; }
     .list-row .row-end { display: flex; align-items: center; gap: .6rem; flex-shrink: 0; text-align: right; }
     .list-group-item { border-color: var(--border-subtle); padding: 14px 0; }
     .list-group-flush > .list-group-item:last-child { border-bottom: 0; }

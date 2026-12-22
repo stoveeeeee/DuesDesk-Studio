@@ -54,6 +54,10 @@ public class Store {
     private String nextActivityBatchId;
     static final int ACTIVITY_LOG_LIMIT = 20_000;
     static final int UNDO_WINDOW_DAYS = 30;
+    /** Activity log source of a GreekBill balance sync, the one import that rewrites balances without a review step. */
+    static final String GREEKBILL_IMPORT = "GreekBill CSV import";
+    static final String IMPORT_UNDO_EFFECT = "Members it added are removed, and members it updated get their earlier phone and "
+            + "balances back. Anything you changed since then is kept.";
     @org.springframework.beans.factory.annotation.Value("${sms.daily-cap:100}") private int smsDailyCap = 100;
 
     public static class DataContainer {
@@ -320,20 +324,70 @@ public class Store {
 
     public record UndoResult(boolean undone, String message) {}
 
-    /** True when the batch deleted something in the last 30 days that has not been put back, and it can be reversed. */
+    private static boolean isGreekBillImport(List<ActivityEntry> batch) {
+        return batch.stream().allMatch(entry -> GREEKBILL_IMPORT.equals(entry.getSource()));
+    }
+
+    /**
+     * True when the batch, from the last 30 days, can be reversed: it deleted something that has not been put back, or
+     * it is a GreekBill import that has not been undone.
+     */
     public static boolean undoable(List<ActivityEntry> batch, java.time.LocalDateTime now) {
         if (batch == null || batch.isEmpty()) return false;
         String source = batch.getFirst().getSource() == null ? "" : batch.getFirst().getSource();
         if (source.equals("Semester rollover") || source.equals("Restore backup")) return false;
         if (batch.stream().anyMatch(entry -> ActivityEntry.ARCHIVED.equals(entry.getAction()))) return false;
-        return batch.stream().anyMatch(entry -> entry.isRemoval() && !entry.isUndone() && entry.getItemJson() != null
+        boolean imported = isGreekBillImport(batch);
+        return batch.stream().anyMatch(entry -> !entry.isUndone()
+                && (imported || entry.isRemoval() && entry.getItemJson() != null)
                 && !entry.getTime().isBefore(now.minusDays(UNDO_WINDOW_DAYS)));
+    }
+
+    /** The newest GreekBill import that can still be undone, for the Import page. */
+    public record LastImport(String batchId, java.time.LocalDateTime at, long added, long updated) {
+        public String getSummary() {
+            List<String> parts = new ArrayList<>();
+            if (added > 0) parts.add(memberCount(added) + " added");
+            if (updated > 0) parts.add(memberCount(updated) + " updated");
+            return String.join(", ", parts);
+        }
+        public String getUndoEffect() { return IMPORT_UNDO_EFFECT; }
+    }
+
+    public synchronized Optional<LastImport> lastGreekBillImport() {
+        ensureNotNull();
+        Map<String, List<ActivityEntry>> batches = new LinkedHashMap<>();
+        for (ActivityEntry entry : data.activityLog) {
+            if (GREEKBILL_IMPORT.equals(entry.getSource()) && entry.getBatchId() != null) {
+                batches.computeIfAbsent(entry.getBatchId(), key -> new ArrayList<>()).add(entry);
+            }
+        }
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        return batches.values().stream().filter(batch -> undoable(batch, now)).reduce((first, second) -> second)
+                .map(batch -> new LastImport(batch.getFirst().getBatchId(), batch.getFirst().getTime(),
+                        membersIn(batch, ActivityEntry.ADDED), membersIn(batch, ActivityEntry.CHANGED)));
+    }
+
+    private static long membersIn(List<ActivityEntry> batch, String action) {
+        return batch.stream().filter(entry -> action.equals(entry.getAction()) && "members".equals(entry.getSection())
+                && entry.getParentId() == null).map(ActivityEntry::getItemKey).distinct().count();
+    }
+
+    private static String memberCount(long count) {
+        return count + (count == 1 ? " member" : " members");
+    }
+
+    /** True when a member has been given anything of their own: payments, charges, credits or a payment plan. */
+    private static boolean hasHistory(com.fasterxml.jackson.databind.JsonNode member) {
+        return java.util.stream.Stream.of("paymentHistory", "charges", "credits", "installments")
+                .anyMatch(field -> !member.path(field).isEmpty());
     }
 
     /**
      * Reverses one recorded action: everything it deleted goes back where it was, anything it added alongside is taken
      * out, balances move back by exactly what the action moved them, and fields it changed are restored when nothing
-     * has changed them since. The undo is itself recorded in the log.
+     * has changed them since. The undo is itself recorded in the log. Undoing a GreekBill import keeps a member it added
+     * once someone has recorded a payment, charge, credit or plan for them.
      */
     public synchronized UndoResult undoActivity(String batchId) {
         ensureNotNull();
@@ -344,14 +398,18 @@ public class Store {
         if (!undoable(batch, now)) {
             return new UndoResult(false, batch.stream().anyMatch(ActivityEntry::isUndone)
                     ? "That change was already undone."
-                    : "Only deletions from the last " + UNDO_WINDOW_DAYS + " days can be undone.");
+                    : "Only deletions and GreekBill imports from the last " + UNDO_WINDOW_DAYS + " days can be undone.");
         }
         Map<String, com.fasterxml.jackson.databind.JsonNode> trees = new LinkedHashMap<>();
         java.util.function.Function<String, com.fasterxml.jackson.databind.JsonNode> tree =
                 section -> trees.computeIfAbsent(section, key -> mapper.valueToTree(sectionValue(key)));
         Set<String> adjusted = new HashSet<>();
+        boolean imported = isGreekBillImport(batch);
         int restored = 0;
+        int removed = 0;
+        int reverted = 0;
         List<String> restoredNames = new ArrayList<>();
+        Set<String> keptNames = new LinkedHashSet<>();
         try {
             // Whole records first, so the items that belong to them have somewhere to go back to.
             List<ActivityEntry> removals = batch.stream()
@@ -382,7 +440,12 @@ public class Store {
                 String key = ActivityRecorder.keyField(entry.getSection(), entry.getCollection());
                 for (int i = 0; i < list.size(); i++) {
                     if (entry.getItemKey() != null && entry.getItemKey().equals(list.get(i).path(key).asText(null))) {
+                        if (imported && hasHistory(list.get(i))) {
+                            keptNames.add(list.get(i).path("name").asText());
+                            break;
+                        }
                         list.remove(i);
+                        removed++;
                         break;
                     }
                 }
@@ -392,20 +455,26 @@ public class Store {
                 if (!ActivityEntry.CHANGED.equals(entry.getAction()) || entry.isUndone()) continue;
                 com.fasterxml.jackson.databind.node.ObjectNode target = locate(tree.apply(entry.getSection()), entry);
                 if (target == null) continue;
+                boolean changedBack = false;
                 for (ActivityEntry.FieldChange change : entry.getChanges()) {
                     com.fasterxml.jackson.databind.JsonNode current = target.get(change.getField());
                     String currentRaw = current == null || current.isNull() ? null : current.toString();
                     String after = change.getRawAfter() == null || "null".equals(change.getRawAfter()) ? null : change.getRawAfter();
-                    if (!Objects.equals(currentRaw, after)) continue;
+                    if (!Objects.equals(currentRaw, after)) {
+                        keptNames.add(target.path("name").asText());
+                        continue;
+                    }
                     if (change.getRawBefore() == null) target.remove(change.getField());
                     else target.set(change.getField(), mapper.readTree(change.getRawBefore()));
+                    changedBack = true;
                 }
+                if (changedBack) reverted++;
             }
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             log.warn("Unable to read an activity log entry for undo", e);
             return new UndoResult(false, "That change could not be undone because its saved copy is unreadable.");
         }
-        if (restored == 0) return new UndoResult(false, "Everything this change deleted is already back.");
+        if (restored == 0 && !imported) return new UndoResult(false, "Everything this change deleted is already back.");
 
         // Apply the rebuilt sections; keep the old ones to fall back on if the save fails.
         DataContainer previous = new DataContainer();
@@ -452,9 +521,22 @@ public class Store {
             refreshMemberIndex();
             throw e;
         }
+        if (imported) return new UndoResult(true, importUndoMessage(removed, reverted, keptNames));
         String what = String.join(", ", restoredNames) + (restored > restoredNames.size()
                 ? " and " + (restored - restoredNames.size()) + " more" : "");
         return new UndoResult(true, "Restored " + what + ".");
+    }
+
+    private static String importUndoMessage(int removed, int reverted, Set<String> keptNames) {
+        List<String> parts = new ArrayList<>();
+        if (removed > 0) parts.add(memberCount(removed) + " it added " + (removed == 1 ? "was" : "were") + " removed");
+        if (reverted > 0) parts.add(memberCount(reverted) + " went back to the earlier values");
+        String message = "Import undone" + (parts.isEmpty() ? "." : ": " + String.join(", and ", parts) + ".");
+        if (keptNames.isEmpty()) return message;
+        List<String> shown = keptNames.stream().limit(3).toList();
+        return message + " Check " + String.join(", ", shown)
+                + (keptNames.size() > shown.size() ? " and " + (keptNames.size() - shown.size()) + " more" : "")
+                + ": changes made since the import were kept.";
     }
 
     private Object sectionValue(String section) {
@@ -1879,10 +1961,18 @@ public class Store {
         save();
     }
 
-    public synchronized int importCsv(MultipartFile file) throws Exception {
+    /** What a GreekBill import did: members it created, and members already on the roster that it matched. */
+    public record ImportResult(int added, int updated) {}
+
+    public synchronized ImportResult importCsv(MultipartFile file) throws Exception {
         ensureNotNull();
-        String text = new String(file.getBytes(), StandardCharsets.UTF_8);
-        List<GreekBillCsvParser.Row> rows = GreekBillCsvParser.parse(text);
+        List<GreekBillCsvParser.Row> rows = GreekBillCsvParser.parse(ImportText.read(file.getBytes()));
+        if (rows.isEmpty()) {
+            throw new IllegalArgumentException("DuesDesk found no members in that file. Nothing was changed.");
+        }
+        List<Member> previous = mapper.convertValue(data.members,
+                new com.fasterxml.jackson.core.type.TypeReference<List<Member>>() {});
+        int added = 0;
         Map<String, Member> membersByName = data.members.stream()
                 .collect(Collectors.toMap(member -> member.getName().toLowerCase(Locale.ROOT),
                         member -> member, (first, ignored) -> first));
@@ -1912,11 +2002,18 @@ public class Store {
                         paidMonth, determineStatus(totalOwed, pastDue), "Never", false);
                 data.members.add(created);
                 membersByName.put(name.toLowerCase(Locale.ROOT), created);
+                added++;
             }
         }
         refreshMemberIndex();
-        save();
-        return rows.size();
+        try {
+            save();
+        } catch (IllegalStateException e) {
+            data.members = previous;
+            refreshMemberIndex();
+            throw e;
+        }
+        return new ImportResult(added, rows.size() - added);
     }
 
     /** The full saved state as pretty-printed JSON, for moving to another computer. */
@@ -1975,7 +2072,7 @@ public class Store {
 
     public synchronized int[] importBankCsv(MultipartFile file) throws Exception {
         ensureNotNull();
-        List<FlowEntry> parsed = BankCsvParser.parse(new String(file.getBytes(), StandardCharsets.UTF_8));
+        List<FlowEntry> parsed = BankCsvParser.parse(ImportText.read(file.getBytes()));
         Set<String> existing = data.flowEntries.stream().map(FlowEntry::getId).collect(Collectors.toSet());
         // Bank rows already saved, counted by content, so rows imported under an older ID scheme are still
         // recognized. Each saved row can only absorb one incoming row.
@@ -2803,7 +2900,7 @@ public class Store {
     /** Adds new Venmo rows (already-imported Venmo IDs are ignored). Returns {added, duplicates, skipped}. */
     public synchronized int[] importVenmoCsv(MultipartFile file) throws Exception {
         ensureNotNull();
-        VenmoCsvParser.Result result = VenmoCsvParser.parse(new String(file.getBytes(), StandardCharsets.UTF_8));
+        VenmoCsvParser.Result result = VenmoCsvParser.parse(ImportText.read(file.getBytes()));
         Set<String> existing = data.flowEntries.stream().map(FlowEntry::getId).collect(Collectors.toSet());
         List<FlowEntry> added = new ArrayList<>();
         int duplicates = 0;

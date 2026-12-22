@@ -756,7 +756,8 @@ public class DashboardController {
     }
 
     @GetMapping("/upload-docs")
-    public String uploadDocs() {
+    public String uploadDocs(Model model) {
+        model.addAttribute("lastImport", store.lastGreekBillImport().orElse(null));
         return "upload";
     }
 
@@ -777,9 +778,11 @@ public class DashboardController {
                     + (r[2] > 0 ? ", " + r[2] + " skipped (transfers/incomplete)" : "") + ".");
         } catch (IllegalArgumentException e) {
             redirect.addFlashAttribute("toast", "Venmo import failed: " + e.getMessage());
+            redirect.addFlashAttribute("toastTone", "warning");
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("Venmo import failed", e);
             redirect.addFlashAttribute("toast", "Venmo import failed. Check the file and application log, then try again.");
+            redirect.addFlashAttribute("toastTone", "warning");
         }
         return "redirect:/upload-docs";
     }
@@ -801,9 +804,11 @@ public class DashboardController {
                     + ". Review incoming transactions in Cash Flow before matching them.");
         } catch (IllegalArgumentException e) {
             redirect.addFlashAttribute("toast", "Bank CSV import failed: " + e.getMessage());
+            redirect.addFlashAttribute("toastTone", "warning");
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("Bank CSV import failed", e);
             redirect.addFlashAttribute("toast", "Bank CSV import failed. Check the format and application log.");
+            redirect.addFlashAttribute("toastTone", "warning");
         }
         return "redirect:/upload-docs";
     }
@@ -1933,13 +1938,16 @@ public class DashboardController {
             return "redirect:/upload-docs";
         }
         try {
-            int count = store.importCsv(file);
-            redirect.addFlashAttribute("toast", "Successfully imported/updated " + count + " members from GreekBill CSV!");
+            Store.ImportResult result = store.importCsv(file);
+            redirect.addFlashAttribute("toast", "GreekBill import finished: " + result.updated() + " already on the roster, "
+                    + result.added() + " added. If that looks wrong, undo it under GreekBill balance sync.");
         } catch (IllegalArgumentException e) {
-            redirect.addFlashAttribute("toast", "CSV import failed: " + e.getMessage());
+            redirect.addFlashAttribute("toast", e.getMessage());
+            redirect.addFlashAttribute("toastTone", "warning");
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("CSV import failed", e);
             redirect.addFlashAttribute("toast", "CSV import failed. Check the file format and application log, then try again.");
+            redirect.addFlashAttribute("toastTone", "warning");
         }
         return "redirect:/upload-docs";
     }

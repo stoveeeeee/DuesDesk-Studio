@@ -101,10 +101,19 @@ public final class GreekBillCsvParser {
             if (r.size() < 4) continue;
             String name = r.get(0).trim();
             if (name.isEmpty()) continue;
+            // Without a header, the amounts are the only sign that the columns are what we think they are.
+            if (!looksLikeAmount(r.get(2)) || !looksLikeAmount(r.get(3))) {
+                throw new IllegalArgumentException("DuesDesk couldn't find the balances in that file. Nothing was changed. "
+                        + "The first row needs column names such as Name, Phone, Total Owed and Past Due.");
+            }
             rows.add(new Row(name, r.get(1).trim(), money(r.get(2)), money(r.get(3)),
                     r.size() >= 5 ? money(r.get(4)) : null));
         }
         return rows;
+    }
+
+    private static boolean looksLikeAmount(String value) {
+        return value.trim().matches("\\(?\\s*[-+]?\\s*\\$?\\s*[-+]?[\\d,]*(\\.\\d*)?\\s*\\)?");
     }
 
     private static IllegalArgumentException transactionExportError() {
