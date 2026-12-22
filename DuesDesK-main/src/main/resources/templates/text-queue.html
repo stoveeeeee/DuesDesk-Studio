@@ -62,7 +62,7 @@
             <a class="btn btn-fintech-primary tq-wide" id="tqOpen" href="#"><i class="bi bi-chat-dots" aria-hidden="true"></i><span id="tqOpenLabel">Open in Messages</span></a>
             <button type="button" class="btn btn-fintech-outline" id="tqCopy"><i class="bi bi-clipboard" aria-hidden="true"></i><span>Copy Text</span></button>
             <button type="button" class="btn btn-fintech-outline" id="tqQrToggle" aria-expanded="false" aria-controls="tqQr"><i class="bi bi-qr-code" aria-hidden="true"></i><span>QR Code</span></button>
-            <button type="button" class="btn btn-fintech-outline tq-wide" id="tqAuto" hidden><i class="bi bi-lightning-charge" aria-hidden="true"></i><span>Auto-send with Twilio</span></button>
+            <button type="button" class="btn btn-fintech-outline tq-wide" id="tqAuto" hidden><i class="bi bi-lightning-charge" aria-hidden="true"></i><span>Send automatically</span></button>
             <button type="button" class="btn btn-fintech-outline tq-wide" id="tqAutoAll" hidden><i class="bi bi-lightning-charge" aria-hidden="true"></i><span></span></button>
         </div>
         <div class="tq-qr" id="tqQr" hidden>
@@ -208,7 +208,7 @@
         $('tqAuto').hidden = !queue.autoSend;
         var left = state.filter(function (item) { return !item.logged; }).length;
         $('tqAutoAll').hidden = !queue.autoSend || left < 2;
-        $('tqAutoAll').querySelector('span').textContent = 'Auto-send all ' + left;
+        $('tqAutoAll').querySelector('span').textContent = 'Send all ' + left + ' automatically';
         var qr = false;
         try { qr = localStorage.getItem('textQueueQr') === '1'; } catch (e) { /* starts closed */ }
         $('tqQr').hidden = !qr;
@@ -278,7 +278,7 @@
     $('tqSkip').addEventListener('click', function () { go(at + 1); next.focus(); });
     $('tqBack').addEventListener('click', function () { go(at - 1); });
 
-    // Optional: Twilio sends the text, when it is turned on in Settings.
+    // Optional: DuesDesk sends the text itself, when Automated Bulk SMS is on in Settings.
     function autoSend(i) {
         return post('/text-queue/send', payload(i, 'SENT')).then(function (result) {
             if (result.ok) logged(i, result.message);

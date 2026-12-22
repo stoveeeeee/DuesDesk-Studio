@@ -105,7 +105,7 @@
                     </div>
                 </div>
                 <div class="card-body-pad">
-                    <p class="metric-description mb-3">Use a strong password, and share it with the incoming treasurer separately from the backup. Twilio credentials are not included.</p>
+                    <p class="metric-description mb-3">Use a strong password, and share it with the incoming treasurer separately from the backup. The Automated Bulk SMS key is not included.</p>
                     <form id="exportBackupForm" class="row g-2 align-items-end">
                         <div class="col-12 col-sm-6">
                             <label class="form-label-fintech" for="exportPassword">Backup password (8+ characters)</label>
@@ -169,7 +169,7 @@
             }
             const confirmed = window.confirm('Replace all current DuesDesk data with "' + file.name + '"?\n\n' +
                 'Members, payments, charges, residents, transactions, settings and the SMS log will be replaced. ' +
-                'The app keeps one automatic backup of the current data before importing. Twilio credentials are not included.');
+                'The app keeps one automatic backup of the current data before importing. The Automated Bulk SMS key is not included.');
             if (!confirmed) event.preventDefault();
         });
     }

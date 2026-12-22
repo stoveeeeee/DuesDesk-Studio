@@ -20,7 +20,10 @@
         .settings-nav .bi { font-size: .95rem; opacity: .8; width: 1.2rem; text-align: center; }
         .settings-nav a.is-current .bi { color: var(--btn-primary-bg); opacity: 1; }
         .settings-nav-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+        .old-twilio { margin-bottom: 1.25rem; padding: .85rem 1rem; border: 1px solid var(--status-warning-border); border-radius: 12px; background: var(--status-warning-bg); color: var(--text-primary); }
         .settings-cta { margin: .5rem .25rem 0; padding: .9rem; border-radius: 14px; background: var(--shell-bg); color: var(--shell-text); }
+        .settings-nav .settings-cta .btn { justify-content: center; padding: .4rem .85rem; background: #FFFFFF; color: #0F172A; font-weight: 600; }
+        .settings-nav .settings-cta .btn::after { display: none; }
         .settings-cta .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--shell-muted); }
         .settings-cta .value { font-size: 13px; font-weight: 600; margin: .15rem 0 .6rem; }
         .settings-section { scroll-margin-top: 8.5rem; }
@@ -68,8 +71,8 @@
                 <a href="#smsLog"><i class="bi bi-journal-text" aria-hidden="true"></i>SMS dispatch log</a>
                 <div class="settings-cta">
                     <div class="label">Texting</div>
-                    <div class="value" th:text="${twilioEnabled} ? 'Twilio connection enabled' : (${twilioLiveConfigured} ? 'Configured from environment' : 'Text queue: you tap send')">Text queue: you tap send</div>
-                    <a href="#messaging" class="btn btn-contrast btn-sm w-100">Manage connection</a>
+                    <div class="value" th:text="${sms != null and sms.live()} ? 'Automated Bulk SMS is on' : 'Text queue: you tap send'">Text queue: you tap send</div>
+                    <a href="#messaging" class="btn btn-contrast btn-sm w-100">Texting options</a>
                 </div>
             </div>
         </nav>
@@ -131,49 +134,48 @@
                 </form>
             </section>
 
-            <section class="surface-card settings-section" id="messaging" aria-labelledby="twilioTitle">
+            <section class="surface-card settings-section" id="messaging" aria-labelledby="smsTitle">
                 <div class="card-head">
                     <div>
-                        <h3 class="section-title" id="twilioTitle">Auto-Send API (optional)</h3>
-                        <p class="section-subtitle">Texting works without this. The text queue opens each message in Messages or Phone Link, or as a QR code for your phone, and you tap send. Connect a Twilio account only if you want DuesDesk to send texts for you, including the automatic <a href="/#smsReminders">reminder sequence</a>.</p>
+                        <h3 class="section-title" id="smsTitle">Automated Bulk SMS (optional)</h3>
+                        <p class="section-subtitle">You don't need this to text. The text queue opens each message in Messages or Phone Link, or as a QR code, for free and from your own number. Connect a Telnyx account only if you want DuesDesk to send texts by itself, including the automatic <a href="/#smsReminders">reminder sequence</a>.</p>
                     </div>
-                    <span class="badge-status" th:if="${hasTwilioCredentials}" th:classappend="${twilioEnabled} ? ' badge-paid' : ' badge-neutral'"
-                          th:text="${twilioEnabled} ? 'Auto-Send is on' : 'Auto-Send is off'"></span>
-                    <span class="badge-status" th:unless="${hasTwilioCredentials}" th:classappend="${twilioLiveConfigured} ? ' badge-paid' : ' badge-neutral'"
-                          th:text="${twilioLiveConfigured} ? 'Auto-Send is configured from your environment' : 'Not set up. You don\'t need it to text.'"></span>
+                    <span class="badge-status" th:if="${sms != null}" th:classappend="${sms.live()} ? ' badge-paid' : ' badge-neutral'"
+                          th:text="${sms.live()} ? (${sms.enabled()} ? 'On' : 'On, set by the server') : (${sms.saved()} ? 'Off' : 'Not set up')"></span>
                 </div>
                 <div class="card-body-pad">
-                    <form th:action="@{/settings/twilio}" method="post" autocomplete="off">
+                    <div class="old-twilio" th:if="${sms != null and sms.oldTwilio()}" role="note">
+                        <p class="small mb-2"><strong>DuesDesk no longer uses Twilio.</strong> Texts won't go out through it any more. Your old Twilio Auth Token is still saved on this computer without encryption, so remove it here. If you don't use Twilio for anything else, also close the number and campaign there to stop their monthly fees.</p>
+                        <form th:action="@{/settings/sms/remove-twilio}" method="post"><button type="submit" class="btn btn-fintech-outline btn-sm">Remove old Twilio details</button></form>
+                    </div>
+                    <form th:action="@{/settings/sms}" method="post" autocomplete="off">
                         <div class="row g-3 mb-3">
-                            <div class="col-12 col-md-4">
-                                <label class="form-label-fintech" for="twilioAccountSid">Account SID</label>
-                                <input id="twilioAccountSid" name="accountSid" type="text" class="form-control form-control-sm"
-                                       autocomplete="off" placeholder="AC… (leave blank to keep saved credentials)">
+                            <div class="col-12 col-md-7">
+                                <label class="form-label-fintech" for="smsApiKey">Telnyx API key</label>
+                                <input id="smsApiKey" name="apiKey" type="password" class="form-control form-control-sm" autocomplete="new-password" maxlength="256"
+                                       th:placeholder="${sms != null and sms.saved()} ? 'Saved. Enter a new key to replace it.' : 'KEY…'">
                             </div>
-                            <div class="col-12 col-md-4">
-                                <label class="form-label-fintech" for="twilioAuthToken">Auth Token</label>
-                                <input id="twilioAuthToken" name="authToken" type="password" class="form-control form-control-sm"
-                                       autocomplete="new-password" placeholder="Enter token to replace saved credentials">
-                            </div>
-                            <div class="col-12 col-md-4">
-                                <label class="form-label-fintech" for="twilioFromNumber">Twilio Sender Number</label>
-                                <input id="twilioFromNumber" name="fromNumber" type="tel" class="form-control form-control-sm"
-                                       autocomplete="off" placeholder="+15551234567">
+                            <div class="col-12 col-md-5">
+                                <label class="form-label-fintech" for="smsFromNumber">Sender number</label>
+                                <input id="smsFromNumber" name="fromNumber" type="tel" class="form-control form-control-sm tabular-nums" autocomplete="off"
+                                       placeholder="+15551234567" th:value="${sms != null ? sms.fromNumber() : ''}">
                             </div>
                         </div>
                         <div class="form-check form-switch mb-2">
-                            <input class="form-check-input" type="checkbox" role="switch" id="twilioEnabled"
-                                   name="enabled" value="true" th:checked="${twilioEnabled}">
-                            <label class="form-check-label fw-semibold small" for="twilioEnabled">Let DuesDesk send texts through this connection</label>
+                            <input class="form-check-input" type="checkbox" role="switch" id="smsEnabled" name="enabled" value="true" th:checked="${sms != null and sms.enabled()}">
+                            <label class="form-check-label fw-semibold small" for="smsEnabled">Automated Bulk SMS</label>
                         </div>
-                        <p class="small text-muted">Credentials are stored locally outside your exported save, with owner-only file permissions where supported. They are not encrypted; anyone with access to this computer account may be able to read them.</p>
+                        <p class="small text-muted mb-2">Telnyx charges for each text and for the number. US carriers block automated texts until the number is registered (10DLC), which has its own fees and can take days or weeks. Only text people who agreed to it.</p>
+                        <p class="small text-muted" th:if="${sms != null}">The API key is encrypted on this computer with a key kept in <span th:text="${sms.storeName()}">the system key store</span>. It is never included in exports or backups.</p>
                         <div class="d-flex flex-wrap gap-2">
-                            <button type="submit" class="btn btn-fintech-primary btn-sm">Save Twilio Connection</button>
-                            <button type="submit" th:if="${hasTwilioCredentials}" form="twilioDisconnectForm" class="btn btn-outline-danger btn-sm">Disconnect and Remove Credentials</button>
+                            <button type="submit" class="btn btn-fintech-primary btn-sm">Save connection</button>
+                            <button type="submit" th:if="${sms != null and (sms.saved() or sms.live())}" form="smsTestForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Testing…">Test connection</button>
+                            <button type="submit" th:if="${sms != null and sms.saved()}" form="smsDisconnectForm" class="btn btn-outline-danger btn-sm">Remove connection</button>
                         </div>
                     </form>
-                    <form th:if="${hasTwilioCredentials}" id="twilioDisconnectForm" th:action="@{/settings/twilio/disconnect}" method="post"
-                          onsubmit="return confirm('Remove the locally saved Twilio credentials?');"></form>
+                    <form id="smsTestForm" th:action="@{/settings/sms/test}" method="post"></form>
+                    <form id="smsDisconnectForm" th:action="@{/settings/sms/disconnect}" method="post"
+                          onsubmit="return confirm('Remove the saved API key and turn off Automated Bulk SMS?');"></form>
                 </div>
             </section>
 
@@ -479,7 +481,7 @@
                                         <span class="row-meta d-inline fw-normal" th:text="'(' + ${log.phoneNumber} + ')'"></span>
                                     </div>
                                     <span class="badge-status"
-                                          th:classappend="${log.deliveryMode == 'TWILIO LIVE' or log.deliveryMode == 'MESSAGES APP' or log.deliveryMode == 'SENT BY HAND' ? 'badge-paid' : (log.deliveryMode == 'FAILED' ? 'badge-delinquent' : 'badge-plan')}"
+                                          th:classappend="${#strings.endsWith(log.deliveryMode, ' LIVE') or log.deliveryMode == 'MESSAGES APP' or log.deliveryMode == 'SENT BY HAND' ? 'badge-paid' : (log.deliveryMode == 'FAILED' ? 'badge-delinquent' : 'badge-plan')}"
                                           th:text="${log.deliveryMode}"></span>
                                 </div>
                                 <div class="small text-secondary mb-1" style="line-height: 1.4;" th:text="${log.message}"></div>

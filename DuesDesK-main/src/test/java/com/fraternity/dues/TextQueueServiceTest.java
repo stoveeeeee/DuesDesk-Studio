@@ -37,7 +37,6 @@ class TextQueueServiceTest {
         ReflectionTestUtils.setField(store, "DATA_FILE", directory.resolve("store.json").toString());
         store.init();
         SmsService sms = new SmsService(store);
-        ReflectionTestUtils.setField(sms, "simulationMode", true);
         service = new TextQueueService(store, sms);
     }
 
@@ -100,7 +99,7 @@ class TextQueueServiceTest {
     }
 
     @Test
-    void autoSendIsRefusedInsteadOfSimulatedWhenTwilioIsOff() {
+    void autoSendIsRefusedInsteadOfSimulatedWhenNoProviderIsOn() {
         assertFalse(service.autoSend(new TextQueueService.Sent("member", "m1", List.of(), "Hi", "SENT")).ok());
         assertEquals("Never", store.findMemberById("m1").orElseThrow().getLastTextedDate());
         assertTrue(store.getSmsLogs().isEmpty());

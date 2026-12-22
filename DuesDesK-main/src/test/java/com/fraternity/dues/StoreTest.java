@@ -137,24 +137,25 @@ class StoreTest {
     }
 
     @Test
-    void twilioCredentialsPersistSeparatelyFromExportedSave() throws Exception {
+    void leftoverTwilioSettingsNeverStopTheDataFileFromOpening() throws Exception {
         Path file = tempDir.resolve("twilio-store.json");
-        Store store = initializedStore(file);
-        Store.TwilioCredentials credentials =
-                new Store.TwilioCredentials("AC0123456789abcdef0123456789abcdef", "secret-token", "+15551234567", true);
+        Files.writeString(file, """
+                {"members":[{"id":"m1","name":"Alex Rivera","phoneNumber":"555-0101","totalOwed":300,"pastDueBalance":0,"paidThisMonth":0}],
+                 "twilioCredentials":{"accountSid":"AC1","authToken":"secret-token","numbers":["+15551234567"]},
+                 "settings":{"ihqBillAmount":0,"smsTemplate":"Hello {name}","twilioAccountSid":"AC1","twilioEnabled":true},
+                 "smsLogs":[{"timestamp":"Oct 20, 10:00 AM","memberName":"Alex Rivera","phoneNumber":"555-0101","message":"Hi","deliveryMode":"TWILIO LIVE"}]}""");
+        Files.writeString(file.resolveSibling("twilio-store.json.twilio.json"), "{ not json");
 
-        store.saveTwilioCredentials(credentials);
-        String exported = new String(store.exportData(), java.nio.charset.StandardCharsets.UTF_8);
-        Path credentialsFile = file.resolveSibling("twilio-store.json.twilio.json");
-        Store restored = new Store();
-        ReflectionTestUtils.setField(restored, "DATA_FILE", file.toString());
-        ReflectionTestUtils.setField(restored, "smsDailyCap", 100);
-        restored.init();
+        Store store = new Store();
+        ReflectionTestUtils.setField(store, "DATA_FILE", file.toString());
+        store.init();
 
-        assertFalse(exported.contains("secret-token"));
-        assertTrue(Files.isRegularFile(credentialsFile));
-        assertEquals(credentials, restored.getTwilioCredentials());
-        assertTrue(restored.isTwilioEnabled());
+        assertEquals("Alex Rivera", store.getMembers().getFirst().getName());
+        assertEquals("Hello {name}", store.getSettings().getSmsTemplate());
+        assertEquals("TWILIO LIVE", store.getSmsLogs().getFirst().getDeliveryMode());
+        store.save();
+        assertFalse(Files.readString(file).contains("secret-token"), "the next save drops them");
+        assertFalse(new String(store.exportData(), java.nio.charset.StandardCharsets.UTF_8).contains("secret-token"));
     }
 
     @Test

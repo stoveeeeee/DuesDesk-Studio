@@ -1285,9 +1285,6 @@ public class DashboardController {
     public String settingsPage(Model model) {
         model.addAttribute("settings", store.getSettings());
         model.addAttribute("smsLogs", store.getSmsLogs());
-        model.addAttribute("hasTwilioCredentials", store.hasTwilioCredentials());
-        model.addAttribute("twilioEnabled", store.isTwilioEnabled());
-        model.addAttribute("twilioLiveConfigured", smsService.isLiveConfigured());
         model.addAttribute("credentialStoreName", cloudBackupService == null ? AppPaths.credentialStoreName() : cloudBackupService.credentialStoreName());
         model.addAttribute("cloudFolders", AppPaths.detectCloudFolders());
         model.addAttribute("isWindows", AppPaths.currentOs() == AppPaths.Os.WINDOWS);
@@ -1307,43 +1304,6 @@ public class DashboardController {
             store.save();
         }
         return org.springframework.http.ResponseEntity.noContent().build();
-    }
-
-    @PostMapping("/settings/twilio")
-    public synchronized String updateTwilioSettings(
-            @RequestParam(required = false, defaultValue = "") String accountSid,
-            @RequestParam(required = false, defaultValue = "") String authToken,
-            @RequestParam(required = false, defaultValue = "") String fromNumber,
-            @RequestParam(defaultValue = "false") boolean enabled,
-            RedirectAttributes redirect) {
-        String sid = accountSid.trim();
-        String token = authToken.trim();
-        String number = fromNumber.trim();
-        Store.TwilioCredentials existing = store.getTwilioCredentials();
-
-        if (sid.isEmpty() && token.isEmpty() && number.isEmpty() && existing != null) {
-            store.saveTwilioCredentials(new Store.TwilioCredentials(
-                    existing.accountSid(), existing.authToken(), existing.fromNumber(), enabled));
-        } else if (!sid.matches("AC[0-9a-fA-F]{32}") || token.isEmpty()
-                || !number.matches("\\+[1-9][0-9]{7,14}")) {
-            redirect.addFlashAttribute("toast",
-                    "Enter a valid Twilio Account SID, Auth Token, and E.164 sender number.");
-            return "redirect:/settings";
-        } else {
-            store.saveTwilioCredentials(new Store.TwilioCredentials(sid, token, number, enabled));
-        }
-
-        redirect.addFlashAttribute("toast", enabled
-                ? "Twilio connection settings saved. Live SMS is enabled."
-                : "Twilio credentials saved and disabled.");
-        return "redirect:/settings";
-    }
-
-    @PostMapping("/settings/twilio/disconnect")
-    public synchronized String disconnectTwilio(RedirectAttributes redirect) {
-        store.clearTwilioCredentials();
-        redirect.addFlashAttribute("toast", "Saved Twilio credentials removed.");
-        return "redirect:/settings";
     }
 
     @PostMapping("/settings")

@@ -1,12 +1,6 @@
 package com.fraternity.dues;
 
-import com.twilio.Twilio;
-import com.twilio.http.NetworkHttpClient;
-import com.twilio.http.TwilioRestClient;
-import com.twilio.rest.api.v2010.account.Message;
-import com.twilio.type.PhoneNumber;
-import org.apache.http.client.config.RequestConfig;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,23 +16,20 @@ public class SmsService {
     private static final Logger log = LoggerFactory.getLogger(SmsService.class);
     private final Store store;
 
-    @Value("${twilio.simulation.mode:true}")
-    private boolean simulationMode;
-
-    @Value("${twilio.account.sid:}")
-    private String accountSid;
-
-    @Value("${twilio.auth.token:}")
-    private String authToken;
-
-    @Value("${twilio.from.number:}")
-    private String fromNumber;
+    /** Null in tests that only need message text: everything is then a dry run. */
+    private final SmsProvider provider;
 
     private static final DateTimeFormatter DISPLAY_FMT = DateTimeFormatter.ofPattern("MMM dd, hh:mm a");
     public record ReminderCandidate(Member member, String dueDate, String reason, double amount) {}
 
-    public SmsService(Store store) {
+    @Autowired
+    public SmsService(Store store, SmsProvider provider) {
         this.store = store;
+        this.provider = provider;
+    }
+
+    SmsService(Store store) {
+        this(store, null);
     }
 
     public String formatMessage(Member member) {
@@ -84,8 +75,8 @@ public class SmsService {
             if (!store.reserveSmsSlot()) return new SendOutcome(false, "Not sent: daily text limit reached");
         }
         boolean live = isLiveConfigured();
-        boolean sent = sendReminderLocked(texted(member, PaymentPlans.remindable(member, LocalDate.now())), member.getName(), member.getPhoneNumber(), body);
-        return sent ? new SendOutcome(true, live ? "Text sent" : "Simulated text") : new SendOutcome(false, "Not sent: the text failed");
+        SmsProvider.Result sent = dispatch(texted(member, PaymentPlans.remindable(member, LocalDate.now())), member.getName(), member.getPhoneNumber(), body);
+        return sent.ok() ? new SendOutcome(true, live ? "Text sent" : "Simulated text") : new SendOutcome(false, "Not sent: " + sent.message());
     }
 
     public String formatRentMessage(Resident resident) {
@@ -139,7 +130,7 @@ public class SmsService {
                 return false;
             }
         }
-        return sendReminderLocked(texted(member, List.of()), member.getName(), member.getPhoneNumber(), messageBody);
+        return dispatch(texted(member, List.of()), member.getName(), member.getPhoneNumber(), messageBody).ok();
     }
 
     private synchronized boolean sendReminderToMember(Member member, ReminderCandidate candidate) {
@@ -151,7 +142,7 @@ public class SmsService {
             }
             messageBody = formatMessage(member, candidate);
         }
-        return sendReminderLocked(texted(member, PaymentPlans.remindable(member, LocalDate.now())), member.getName(), member.getPhoneNumber(), messageBody);
+        return dispatch(texted(member, PaymentPlans.remindable(member, LocalDate.now())), member.getName(), member.getPhoneNumber(), messageBody).ok();
     }
 
     public synchronized boolean sendRentReminder(Resident resident) {
@@ -170,7 +161,7 @@ public class SmsService {
                     ? formatRentMessage(resident)
                     : fillCustomMessage(resident, customMessage);
         }
-        return sendReminderLocked(texted(resident), resident.getName(), resident.getPhoneNumber(), messageBody);
+        return dispatch(texted(resident), resident.getName(), resident.getPhoneNumber(), messageBody).ok();
     }
 
     public synchronized int sendRentRemindersToAllWithBalance() {
@@ -211,8 +202,8 @@ public class SmsService {
         synchronized (store) {
             if (!store.reserveSmsSlot()) return new SendOutcome(false, "The daily text limit is reached. Open the rest in Messages.");
         }
-        return sendReminderLocked(markTexted, name, phone, body) ? new SendOutcome(true, "Text sent")
-                : new SendOutcome(false, "Twilio did not accept the text. See the message log in Settings.");
+        SmsProvider.Result sent = dispatch(markTexted, name, phone, body);
+        return new SendOutcome(sent.ok(), sent.message());
     }
 
     /** Notes when someone was texted: the display text, and the time ({@code at}), which is null for a simulated text. */
@@ -234,69 +225,29 @@ public class SmsService {
         };
     }
 
-    private boolean sendReminderLocked(Texted markTexted, String memberName, String phoneNumber, String messageBody) {
-        String nowStr = LocalDateTime.now().format(DISPLAY_FMT);
-        Store.TwilioCredentials savedCredentials = store.getTwilioCredentials();
-        boolean useSavedCredentials = savedCredentials != null && savedCredentials.enabled();
-        boolean simulate = simulationMode && !useSavedCredentials;
-        String activeAccountSid = useSavedCredentials ? savedCredentials.accountSid() : accountSid;
-        String activeAuthToken = useSavedCredentials ? savedCredentials.authToken() : authToken;
-        String activeFromNumber = useSavedCredentials ? savedCredentials.fromNumber() : fromNumber;
-
-        if (simulate) {
-            log.info("Simulated SMS reminder dispatched.");
+    /** Sends one text through the provider or, when none is on, only writes it to the log (a dry run). */
+    private SmsProvider.Result dispatch(Texted markTexted, String name, String phoneNumber, String body) {
+        String now = LocalDateTime.now().format(DISPLAY_FMT);
+        if (!isLiveConfigured()) {
+            log.info("Simulated text written to the log.");
             synchronized (store) {
-                markTexted.at(nowStr, null);
-                store.addSmsLog(new SmsLog(nowStr, memberName, phoneNumber, messageBody, "SIMULATED"));
+                markTexted.at(now, null);
+                store.addSmsLog(new SmsLog(now, name, phoneNumber, body, "SIMULATED"));
             }
-            return true;
-        } else {
-            try {
-                RequestConfig timeoutConfig = RequestConfig.custom()
-                        .setConnectTimeout(5_000)
-                        .setConnectionRequestTimeout(5_000)
-                        .setSocketTimeout(10_000)
-                        .build();
-                NetworkHttpClient timeoutClient = new NetworkHttpClient(timeoutConfig) {
-                    @Override
-                    public com.twilio.http.Response reliableRequest(com.twilio.http.Request request) {
-                        return super.reliableRequest(request, new int[0], 0, 0);
-                    }
-                };
-                Twilio.setRestClient(new TwilioRestClient.Builder(activeAccountSid, activeAuthToken)
-                        .httpClient(timeoutClient)
-                        .build());
-                Message.creator(
-                        new PhoneNumber(phoneNumber),
-                        new PhoneNumber(activeFromNumber),
-                        messageBody
-                ).create();
-
-                synchronized (store) {
-                    markTexted.at(nowStr, LocalDateTime.now().withNano(0).toString());
-                    store.addSmsLog(new SmsLog(nowStr, memberName, phoneNumber, messageBody, "TWILIO LIVE"));
-                }
-                return true;
-            } catch (Exception e) {
-                log.error("Twilio reminder request failed.", e);
-                synchronized (store) {
-                    store.addSmsLog(new SmsLog(nowStr, memberName, phoneNumber, "ERROR: " + e.getMessage(), "FAILED"));
-                }
-                return false;
-            }
+            return new SmsProvider.Result(true, "Simulated text");
         }
+        SmsProvider.Result sent = provider.sendSms(phoneNumber, body);
+        synchronized (store) {
+            if (sent.ok()) markTexted.at(now, LocalDateTime.now().withNano(0).toString());
+            store.addSmsLog(sent.ok() ? new SmsLog(now, name, phoneNumber, body, provider.name().toUpperCase(java.util.Locale.ROOT) + " LIVE")
+                    : new SmsLog(now, name, phoneNumber, "ERROR: " + sent.message(), "FAILED"));
+        }
+        return sent;
     }
 
+    /** True when an SMS provider is on. The text queue works either way. */
     public boolean isLiveConfigured() {
-        Store.TwilioCredentials saved = store.getTwilioCredentials();
-        if (saved != null && saved.enabled()) return true;
-        return !simulationMode && isComplete(accountSid, authToken, fromNumber);
-    }
-
-    private boolean isComplete(String sid, String token, String number) {
-        return sid != null && !sid.isBlank()
-                && token != null && !token.isBlank()
-                && number != null && !number.isBlank();
+        return provider != null && provider.isConfigured();
     }
 
     public synchronized java.util.List<ReminderCandidate> reminderPreview() {

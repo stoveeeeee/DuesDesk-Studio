@@ -26,12 +26,25 @@ public class Store {
             "#2563EB", "#4F46E5", "#7C3AED", "#C026D3", "#BE123C", "#C2410C",
             "#A16207", "#047857", "#0F766E", "#0E7490", "#DB2777", "#475569");
     @org.springframework.beans.factory.annotation.Value("${store.file.path}") private String DATA_FILE;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = new ObjectMapper().addHandler(new RetiredTwilioKeys());
+
+    /**
+     * Skips Twilio settings left in a data file or backup, so they can't stop it from opening; the next save drops them.
+     * Any other unknown key is still refused, which keeps an unrelated file from being imported as a backup.
+     */
+    private static final class RetiredTwilioKeys extends com.fasterxml.jackson.databind.deser.DeserializationProblemHandler {
+        @Override
+        public boolean handleUnknownProperty(com.fasterxml.jackson.databind.DeserializationContext context, com.fasterxml.jackson.core.JsonParser parser,
+                                             com.fasterxml.jackson.databind.JsonDeserializer<?> deserializer, Object target, String name) throws java.io.IOException {
+            if (!name.toLowerCase(java.util.Locale.ROOT).startsWith("twilio")) return false;
+            parser.skipChildren();
+            return true;
+        }
+    }
 
     private DataContainer data = new DataContainer();
     private Map<String, Member> membersById = Map.of();
     private Set<String> paymentKeys = Set.of();
-    private TwilioCredentials twilioCredentials;
     private final ActivityRecorder activity = new ActivityRecorder(mapper);
     /** What the current request or task is doing, for the activity log ("Add charge", "Venmo CSV import"). */
     private static final ThreadLocal<String> ACTIVITY_SOURCE = new ThreadLocal<>();
@@ -73,7 +86,6 @@ public class Store {
     }
 
     public record MetricSnapshot(String date, Map<String, Double> values) {}
-    public record TwilioCredentials(String accountSid, String authToken, String fromNumber, boolean enabled) {}
 
     /**
      * One email the Venmo email import has handled. {@code outcome} is PAYMENT (a Cash Flow entry was added),
@@ -129,7 +141,6 @@ public class Store {
             }
         }
         captureMetricSnapshot();
-        loadTwilioCredentials();
         // Automatic bills that fell due while the app was closed are recorded now.
         try {
             processRecurringBills(LocalDate.now());
@@ -586,72 +597,6 @@ public class Store {
 
     private Path backupPath(Path target) {
         return target.resolveSibling(target.getFileName() + ".bak");
-    }
-
-    public synchronized TwilioCredentials getTwilioCredentials() {
-        return twilioCredentials;
-    }
-
-    public synchronized boolean hasTwilioCredentials() {
-        return twilioCredentials != null;
-    }
-
-    public synchronized boolean isTwilioEnabled() {
-        return twilioCredentials != null && twilioCredentials.enabled();
-    }
-
-    public synchronized void saveTwilioCredentials(TwilioCredentials credentials) {
-        Path target = twilioCredentialsPath();
-        Path temporary = null;
-        try {
-            Path parent = target.getParent();
-            Files.createDirectories(parent);
-            temporary = Files.createTempFile(parent, "twilio-", ".tmp");
-            setOwnerOnlyFilePermissions(temporary);
-            mapper.writeValue(temporary.toFile(), credentials);
-            moveAtomically(temporary, target);
-            setOwnerOnlyFilePermissions(target);
-            twilioCredentials = credentials;
-        } catch (Exception e) {
-            log.error("Unable to save Twilio credentials file {}", target, e);
-            throw new IllegalStateException("Could not securely save Twilio settings.", e);
-        } finally {
-            if (temporary != null) {
-                try {
-                    Files.deleteIfExists(temporary);
-                } catch (Exception e) {
-                    log.warn("Unable to remove temporary Twilio settings file {}", temporary, e);
-                }
-            }
-        }
-    }
-
-    public synchronized void clearTwilioCredentials() {
-        Path target = twilioCredentialsPath();
-        try {
-            Files.deleteIfExists(target);
-            twilioCredentials = null;
-        } catch (Exception e) {
-            log.error("Unable to remove Twilio credentials file {}", target, e);
-            throw new IllegalStateException("Could not remove the saved Twilio settings.", e);
-        }
-    }
-
-    private void loadTwilioCredentials() {
-        Path target = twilioCredentialsPath();
-        if (!Files.exists(target)) return;
-        try {
-            twilioCredentials = mapper.readValue(target.toFile(), TwilioCredentials.class);
-            setOwnerOnlyFilePermissions(target);
-        } catch (Exception e) {
-            log.error("Unable to read Twilio credentials file {}", target, e);
-            throw new IllegalStateException("Saved Twilio settings could not be read.", e);
-        }
-    }
-
-    private Path twilioCredentialsPath() {
-        return Path.of(DATA_FILE).toAbsolutePath().resolveSibling(
-                Path.of(DATA_FILE).getFileName() + ".twilio.json");
     }
 
     private void setOwnerOnlyFilePermissions(Path path) throws Exception {

@@ -35,11 +35,6 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-thymeleaf</artifactId>
         </dependency>
-        <dependency>
-            <groupId>com.twilio.sdk</groupId>
-            <artifactId>twilio</artifactId>
-            <version>10.1.0</version>
-        </dependency>
 
         <!-- One JavaFX version only. javafx-web already pulls in controls, graphics, base and media.
              The OpenJFX POMs pick the native classifier for the build machine automatically (mac, mac-aarch64,

@@ -8,11 +8,10 @@ services:
     volumes:
       - duesdesk-data:/data
     environment:
-      # Live SMS needs Twilio; leave these unset to stay in simulation mode.
-      TWILIO_SIMULATION_MODE: ${TWILIO_SIMULATION_MODE:-true}
-      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
-      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
-      TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
+      # Automated Bulk SMS needs Telnyx; leave these unset to stay in simulation mode. TWILIO_* variables are no longer read.
+      SMS_SIMULATION_MODE: ${SMS_SIMULATION_MODE:-true}
+      TELNYX_API_KEY: ${TELNYX_API_KEY:-}
+      TELNYX_FROM_NUMBER: ${TELNYX_FROM_NUMBER:-}
     restart: unless-stopped
 
 volumes:

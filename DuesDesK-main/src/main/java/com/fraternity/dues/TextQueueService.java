@@ -13,7 +13,7 @@ import java.util.Objects;
 
 /**
  * The text queue: who to text, what each message says, and the note that it went out. The treasurer sends each text from
- * their own Messages app, Phone Link or phone, so nothing has to be set up. Twilio is an optional way to send the same queue.
+ * their own Messages app, Phone Link or phone, so nothing has to be set up. An {@link SmsProvider} is an optional way to send the same queue.
  */
 @Service
 public class TextQueueService {
@@ -185,9 +185,9 @@ public class TextQueueService {
         return new Store.ChangeResult(true, textedLabel(now.toString(), ""));
     }
 
-    /** Sends one queued text through Twilio. Refused unless a live connection is on: the queue never pretends to send. */
+    /** Sends one queued text through the SMS provider. Refused unless a live connection is on: the queue never pretends to send. */
     public Store.ChangeResult autoSend(Sent sent) {
-        if (!smsService.isLiveConfigured()) return Store.ChangeResult.refused("Auto-Send is off. Turn it on in Settings, or open the text in Messages.");
+        if (!smsService.isLiveConfigured()) return Store.ChangeResult.refused("Automated Bulk SMS is off. Turn it on in Settings, or open the text in Messages.");
         if (sent.message() == null || sent.message().isBlank() || sent.message().length() > MAX_MESSAGE) {
             return Store.ChangeResult.refused("Enter a message of up to 1,600 characters.");
         }

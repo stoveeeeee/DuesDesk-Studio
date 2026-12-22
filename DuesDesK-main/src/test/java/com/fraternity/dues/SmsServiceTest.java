@@ -9,7 +9,6 @@ import static org.mockito.Mockito.when;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 class SmsServiceTest {
     @Test
@@ -49,10 +48,8 @@ class SmsServiceTest {
                 100, 50, 0, "Delinquent", "Never", true);
         when(store.getMembers()).thenReturn(List.of(delinquent, paid, muted));
         when(store.getSmsRemainingToday()).thenReturn(10);
-        when(store.getTwilioCredentials()).thenReturn(null);
         when(store.reserveSmsSlot()).thenReturn(true);
         SmsService service = new SmsService(store);
-        ReflectionTestUtils.setField(service, "simulationMode", true);
 
         SmsService.BulkMessageResult result =
                 service.sendMessageToMembersByStatus("Delinquent", "Hello {name}");
