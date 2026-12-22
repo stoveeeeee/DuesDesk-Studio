@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  *   <li><b>macOS</b> - the macOS Keychain, exactly as before (so existing snapshots stay restorable);</li>
  *   <li><b>Windows</b> - Windows Data Protection (DPAPI) for the current Windows user, via PowerShell's
- *       ConvertFrom-SecureString; only the protected blob is written, to %LOCALAPPDATA%\DuesDesk;</li>
+ *       ConvertFrom-SecureString; only the protected blob is written, to %LOCALAPPDATA%\DuesDesk Data;</li>
  *   <li><b>other systems</b> - an owner-only key file in the DuesDesk data folder.</li>
  * </ul>
  */

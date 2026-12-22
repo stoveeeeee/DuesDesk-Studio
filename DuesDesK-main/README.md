@@ -44,7 +44,7 @@ DuesDesk is a desktop finance and account-management app for fraternity and chap
 
 ## Backup and report details
 
-Manual backup files use a password-derived AES-GCM key; keep the password separate from the file. Automatic snapshots work on macOS (key in the macOS Keychain) and Windows 10/11 (key protected by Windows Data Protection for your Windows account, stored under %LOCALAPPDATA%\DuesDesk). Settings can reveal the generated recovery password; record it separately so you can restore synced snapshots if the original computer is unavailable. Snapshots run daily at 2:00 AM, and also when DuesDesk starts or quits if no snapshot was written in the last 20 hours, so a laptop that sleeps overnight still gets a daily backup. Old snapshots beyond the retention period are pruned. Settings offers quick-pick buttons for the cloud-sync folders found on the computer.
+Manual backup files use a password-derived AES-GCM key; keep the password separate from the file. Automatic snapshots work on macOS (key in the macOS Keychain) and Windows 10/11 (key protected by Windows Data Protection for your Windows account, stored under `%LOCALAPPDATA%\DuesDesk Data`). Settings can reveal the generated recovery password; record it separately so you can restore synced snapshots if the original computer is unavailable. Snapshots run daily at 2:00 AM, and also when DuesDesk starts or quits if no snapshot was written in the last 20 hours, so a laptop that sleeps overnight still gets a daily backup. Old snapshots beyond the retention period are pruned. Settings offers quick-pick buttons for the cloud-sync folders found on the computer.
 
 Social clearance is based on the dues balance tolerance by default. If dues-only evaluation is disabled, rent counts for the resident linked to that member on the Rent page; residents nobody has linked yet are matched by name (ignoring case and extra spaces), and existing residents are linked automatically when the names match. An active payment plan with no overdue installments or a manual vouch through its expiration date can also clear a member. The exported list contains names and clearance states only.
 
@@ -60,7 +60,7 @@ The project uses Maven and requires Java 25 to build and run.
 
 ## Where data is stored
 
-New installs keep their data in `~/Library/Application Support/DuesDesk` on macOS and `%LOCALAPPDATA%\DuesDesk` on Windows. Installs that already have data in `~/.fraternity-dues` keep using it. Set the `STORE_FILE_PATH` environment variable to use a specific file.
+New installs keep their data in `~/Library/Application Support/DuesDesk` on macOS and `%LOCALAPPDATA%\DuesDesk Data` on Windows. Versions up to 1.1 used `%LOCALAPPDATA%\DuesDesk`, which the Windows installer empties on every update; the 1.2 installer copies that data to the new folder first, and the app copies it on its first start if the installer was not used. Installs that already have data in `~/.fraternity-dues` keep using it. Set the `STORE_FILE_PATH` environment variable to use a specific file.
 
 ## Running with Docker
 

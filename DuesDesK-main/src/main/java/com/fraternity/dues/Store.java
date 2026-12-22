@@ -26,6 +26,7 @@ public class Store {
             "#2563EB", "#4F46E5", "#7C3AED", "#C026D3", "#BE123C", "#C2410C",
             "#A16207", "#047857", "#0F766E", "#0E7490", "#DB2777", "#475569");
     @org.springframework.beans.factory.annotation.Value("${store.file.path}") private String DATA_FILE;
+    @org.springframework.beans.factory.annotation.Value("${app.version:}") private String appVersion;
     private final ObjectMapper mapper = new ObjectMapper().addHandler(new RetiredSmsKeys());
 
     /**
@@ -109,6 +110,7 @@ public class Store {
             log.warn("Unable to create the data folder for {}", DATA_FILE, e);
         }
         File file = new File(DATA_FILE);
+        copyBeforeUpgrade(file.toPath());
         if (file.exists()) {
             try {
                 DataContainer loaded = mapper.readValue(file, DataContainer.class);
@@ -666,6 +668,11 @@ public class Store {
             DataContainer restored = mapper.readValue(backup.toFile(), DataContainer.class);
             if (restored == null) throw new IllegalStateException("Dues data backup is empty: " + backup);
             data = restored;
+            if (Files.exists(target)) { // Kept, in case someone can recover more from it than the backup holds.
+                Path unreadable = target.resolveSibling(target.getFileName() + ".unreadable-" + LocalDate.now() + ".json");
+                Files.copy(target, unreadable, StandardCopyOption.REPLACE_EXISTING);
+                setOwnerOnlyFilePermissions(unreadable);
+            }
             Files.copy(backup, target, StandardCopyOption.REPLACE_EXISTING);
             log.warn("Restored dues data from backup {}", backup);
             save();
@@ -674,6 +681,26 @@ public class Store {
             log.error("Unable to restore dues data backup {}", backup, restoreFailure);
             throw new IllegalStateException("Dues data and its backup are unreadable. No data was overwritten.",
                     restoreFailure);
+        }
+    }
+
+    /** The first time a new version opens a data file, the file is copied as it was. The three latest copies are kept. */
+    private void copyBeforeUpgrade(Path file) {
+        if (appVersion == null || appVersion.isBlank() || !Files.exists(file)) return;
+        String prefix = file.getFileName() + ".before-";
+        Path copy = file.resolveSibling(prefix + appVersion + ".json");
+        if (Files.exists(copy)) return;
+        try {
+            Files.copy(file, copy);
+            setOwnerOnlyFilePermissions(copy);
+            Files.setLastModifiedTime(copy, java.nio.file.attribute.FileTime.from(java.time.Instant.now()));
+            try (java.util.stream.Stream<Path> files = Files.list(copy.toAbsolutePath().getParent())) {
+                List<Path> copies = files.filter(path -> path.getFileName().toString().startsWith(prefix))
+                        .sorted(java.util.Comparator.comparing((Path path) -> path.toFile().lastModified()).reversed()).toList();
+                for (Path old : copies.stream().skip(3).toList()) Files.deleteIfExists(old);
+            }
+        } catch (Exception e) {
+            log.warn("Unable to copy the data file before version {} opens it", appVersion, e);
         }
     }
 

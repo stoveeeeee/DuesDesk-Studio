@@ -36,9 +36,45 @@ public final class AppPaths {
         return Os.OTHER;
     }
 
-    /** ~/Library/Application Support/DuesDesk on macOS, %LOCALAPPDATA%\DuesDesk on Windows, the XDG data folder elsewhere. */
-    public static Path appDataDir() {
-        return appDataDir(currentOs(), Path.of(System.getProperty("user.home", ".")), System::getenv);
+    /** What the Windows installer puts in its folder. Everything else found there is the user's. */
+    private static final java.util.Set<String> INSTALLED_FILES = java.util.Set.of("app", "runtime", "duesdesk.exe", "duesdesk.ico");
+    private static Path resolvedDataDir;
+
+    /** ~/Library/Application Support/DuesDesk on macOS, %LOCALAPPDATA%\DuesDesk Data on Windows, the XDG data folder elsewhere. */
+    public static synchronized Path appDataDir() {
+        if (resolvedDataDir == null) {
+            Path folder = appDataDir(currentOs(), Path.of(System.getProperty("user.home", ".")), System::getenv);
+            resolvedDataDir = currentOs() == Os.WINDOWS ? leaveInstallFolder(folder.resolveSibling("DuesDesk"), folder) : folder;
+        }
+        return resolvedDataDir;
+    }
+
+    /**
+     * Up to 1.1 the Windows app kept its data in %LOCALAPPDATA%\DuesDesk, which is also where the installer puts the
+     * program and which it deletes, contents included, before every update. This copies the data to its own folder and
+     * leaves the originals alone. The installer does the same before it removes an older version (build-windows.yml).
+     * Files already in the new folder are never replaced. The data file goes last, so an interrupted copy starts again.
+     * Returns the folder to use: the old one if its data could not be copied, so nobody opens to an empty roster.
+     */
+    static Path leaveInstallFolder(Path installFolder, Path dataFolder) {
+        if (Files.exists(dataFolder.resolve(DATA_FILE_NAME)) || !Files.isDirectory(installFolder)) return dataFolder;
+        try (var files = Files.walk(installFolder)) {
+            List<Path> own = files.filter(Files::isRegularFile)
+                    .filter(file -> !INSTALLED_FILES.contains(installFolder.relativize(file).getName(0).toString().toLowerCase(Locale.ROOT)))
+                    .sorted(java.util.Comparator.comparing(file -> file.equals(installFolder.resolve(DATA_FILE_NAME)))).toList();
+            for (Path file : own) {
+                Path target = dataFolder.resolve(installFolder.relativize(file).toString());
+                if (Files.exists(target)) continue;
+                Files.createDirectories(target.getParent());
+                Path partial = target.resolveSibling(target.getFileName() + ".copying");
+                Files.copy(file, partial, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+                Files.move(partial, target);
+            }
+            return dataFolder;
+        } catch (java.io.IOException | java.io.UncheckedIOException e) {
+            org.slf4j.LoggerFactory.getLogger(AppPaths.class).error("Unable to copy the saved data to {}. Still using {}", dataFolder, installFolder, e);
+            return installFolder;
+        }
     }
 
     static Path appDataDir(Os os, Path home, Function<String, String> env) {
@@ -48,7 +84,7 @@ public final class AppPaths {
                 String localAppData = env.apply("LOCALAPPDATA");
                 Path base = localAppData == null || localAppData.isBlank()
                         ? home.resolve("AppData").resolve("Local") : Path.of(localAppData);
-                yield base.resolve("DuesDesk");
+                yield base.resolve("DuesDesk Data");
             }
             case OTHER -> {
                 String xdg = env.apply("XDG_DATA_HOME");
