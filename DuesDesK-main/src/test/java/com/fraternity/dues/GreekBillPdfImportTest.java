@@ -31,7 +31,7 @@ class GreekBillPdfImportTest {
     private record Person(String last, String first, String id, String status, String type, String balance) {}
 
     private static final List<Person> PEOPLE = List.of(
-            new Person("ABBOTT", "NOAH", "1000001", "Member", "Member", "$1,384.29"),
+            new Person("ABBOTT", "NOAH", "1000001", "Member", "Member", "$1,234.56"),
             new Person("BRANDT-|WHITFIELD", "OWEN", "1000002", "Member", "Member", "($50.00)"),
             new Person("MCADAMS", "LIAM", "1000003", "Alum/Non-|member", "Graduated/|Alumni", "$0.00"),
             new Person("O'DELL", "SEAN", "1000004", "Alum/Non-|member", "Resigned/|Expelled", "$75.10"),
@@ -100,7 +100,7 @@ class GreekBillPdfImportTest {
         page.endText();
     }
 
-    private static byte[] standard() { return pdf(PEOPLE, "$1,909.39", 4); }
+    private static byte[] standard() { return pdf(PEOPLE, "$1,759.66", 4); }
 
     private Store open() {
         Store store = new Store();
@@ -124,10 +124,10 @@ class GreekBillPdfImportTest {
     @Test
     void everyRowIsReadFromBothPages() {
         GreekBillCsvParser.Roster roster = GreekBillCsvParser.read(standard());
-        assertEquals(1909.39, roster.total());
+        assertEquals(1759.66, roster.total());
         assertEquals(List.of("Noah Abbott", "Owen Brandt-Whitfield", "Liam McAdams", "Sean O'Dell", "Marco Reyes", "Marco Reyes"),
                 roster.rows().stream().map(GreekBillCsvParser.Row::name).toList());
-        assertEquals(List.of(1384.29, -50.0, 0.0, 75.10, 200.0, 300.0), roster.rows().stream().map(GreekBillCsvParser.Row::balance).toList());
+        assertEquals(List.of(1234.56, -50.0, 0.0, 75.10, 200.0, 300.0), roster.rows().stream().map(GreekBillCsvParser.Row::balance).toList());
         assertEquals(List.of("Member", "Member", "Alumni", "Inactive", "Member", "Member"), roster.rows().stream().map(GreekBillCsvParser.Row::roster).toList());
         assertEquals("1000006", roster.rows().getLast().greekBillId());
         assertNull(roster.rows().getFirst().phone(), "the PDF has no phone numbers, so none may be cleared");
@@ -139,15 +139,15 @@ class GreekBillPdfImportTest {
         assertRefused(pdf(PEOPLE, "$1,900.00", 4), "add up");
         List<Person> noId = new ArrayList<>(PEOPLE);
         noId.set(2, new Person("MCADAMS", "LIAM", "", "Member", "Member", "$0.00"));
-        assertRefused(pdf(noId, "$1,909.39", 4), "couldn't match every balance");
+        assertRefused(pdf(noId, "$1,759.66", 4), "couldn't match every balance");
         List<Person> noBalance = new ArrayList<>(PEOPLE);
         noBalance.set(2, new Person("MCADAMS", "LIAM", "1000003", "Member", "Member", ""));
-        assertRefused(pdf(noBalance, "$1,909.39", 4), "couldn't match every balance");
+        assertRefused(pdf(noBalance, "$1,759.66", 4), "couldn't match every balance");
         byte[] cut = java.util.Arrays.copyOf(standard(), 600);
         assertThrows(IllegalArgumentException.class, () -> GreekBillCsvParser.read(cut));
         List<Person> twice = new ArrayList<>(PEOPLE);
         twice.set(5, new Person("REYES", "MARCO", "1000005", "Member", "Member", "$300.00"));
-        assertTrue(assertThrows(IllegalArgumentException.class, () -> new GreekBillImportService(open()).open("a.pdf", pdf(twice, "$1,909.39", 4)))
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> new GreekBillImportService(open()).open("a.pdf", pdf(twice, "$1,759.66", 4)))
                 .getMessage().contains("twice"));
     }
 
@@ -171,7 +171,7 @@ class GreekBillPdfImportTest {
         assertEquals(6, review.accounts());
         assertTrue(review.totalChecked());
         assertEquals("noah", item(review, "1000001").memberId());
-        assertEquals(384.29, item(review, "1000001").getChange());
+        assertEquals(234.56, item(review, "1000001").getChange());
         assertTrue(item(review, "1000001").ticked());
         assertEquals(-50, item(review, "1000002").after());
         assertEquals("Alumni", item(review, "1000003").roster(), "a different roster is offered");
@@ -202,11 +202,11 @@ class GreekBillPdfImportTest {
                 update(item(review, "1000005"), "one", "charge", 100),
                 update(item(review, "1000006"), "two", "keep", 500)), LocalDate.now());
 
-        assertEquals(new Store.GreekBillResult(4, 0, 115.71, 100), result);
+        assertEquals(new Store.GreekBillResult(4, 0, 265.44, 100), result);
         assertNull(imports.review(token), "a review is used once");
         Store saved = open();
         Member after = saved.findMemberById("noah").orElseThrow();
-        assertEquals(1384.29, after.getTotalOwed());
+        assertEquals(1234.56, after.getTotalOwed());
         assertEquals(2, after.getPaymentHistory().size(), "earlier payments stay");
         assertEquals("noah@example.com", after.getEmail());
         assertEquals("555-0100", after.getPhoneNumber());
@@ -216,7 +216,7 @@ class GreekBillPdfImportTest {
         assertEquals(200, saved.findMemberById("one").orElseThrow().getTotalOwed());
         assertEquals(500, saved.findMemberById("two").orElseThrow().getTotalOwed());
         assertEquals(4, saved.getMembers().size(), "nobody is added without being ticked");
-        assertEquals(cash + 115.71, Finances.cashOnHand(saved), .001);
+        assertEquals(cash + 265.44, Finances.cashOnHand(saved), .001);
 
         // Next month both people called Marco Reyes are told apart by their ID, and an unchanged file has nothing to ask about them.
         GreekBillImportService again = new GreekBillImportService(saved);
@@ -229,14 +229,14 @@ class GreekBillPdfImportTest {
     @Test
     void aPaymentGreekBillHasNotSeenIsNotUndoneByDefault() {
         Store store = open();
-        Member noah = member("noah", "Noah Abbott", 1384.29);
+        Member noah = member("noah", "Noah Abbott", 1234.56);
         store.addMember(noah);
-        assertTrue(store.recordPayment("noah", new PaymentRecord(LocalDate.now().toString(), 84.29, "Cash", "p")));
+        assertTrue(store.recordPayment("noah", new PaymentRecord(LocalDate.now().toString(), 34.56, "Cash", "p")));
         GreekBillImportService imports = new GreekBillImportService(store);
         GreekBillImportService.Item item = item(imports.review(imports.open("roster.pdf", standard())), "1000001");
         assertEquals("CHANGE", item.state());
         assertFalse(item.ticked());
-        assertTrue(item.note().contains("$84.29"), item.note());
+        assertTrue(item.note().contains("$34.56"), item.note());
     }
 
     @Test
