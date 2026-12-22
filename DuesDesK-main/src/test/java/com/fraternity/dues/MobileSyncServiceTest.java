@@ -22,13 +22,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.util.ReflectionTestUtils;
 
-/** Phone access against a stand-in for the sync service, which keeps to the contract in web/README.md. */
+/** Mobile Access against a stand-in for the sync service, which keeps to the contract in web/README.md. */
 class MobileSyncServiceTest {
     private static final LocalDate TODAY = LocalDate.now();
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -59,7 +60,7 @@ class MobileSyncServiceTest {
             else if (secret == null && !call.equals("PUT snapshot") || secret != null && !(secret.equals(key) && syncId.equals(id))) status = 401;
             else switch (call) {
                 case "PUT snapshot" -> { secret = key; syncId = id; snapshot = JSON.readTree(body); }
-                case "GET snapshot" -> { answer.set("snapshot", snapshot); answer.set("actions", actions.deepCopy()); }
+                case "GET actions" -> answer.set("actions", actions.deepCopy());
                 case "POST actions/ack" -> {
                     List<String> done = new ArrayList<>();
                     JSON.readTree(body).path("actionIds").forEach(item -> done.add(item.asText()));
@@ -99,7 +100,7 @@ class MobileSyncServiceTest {
 
     private MobileSyncService service(String rootSecret) {
         return new MobileSyncService(store, rootSecret::toCharArray, store::companionFile, "Test store",
-                "http://127.0.0.1:" + server.getAddress().getPort() + "/", Duration.ofSeconds(2));
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/", Duration.ofSeconds(2), Duration.ZERO);
     }
     private Member member(String id) { return store.findMemberById(id).orElseThrow(); }
     private String installment(int index) { return member("m1").getInstallments().get(index).getId(); }
@@ -117,7 +118,7 @@ class MobileSyncServiceTest {
     }
 
     @Test
-    void nothingIsSentUntilAPhoneIsLinked() {
+    void nothingIsSentUntilItIsEnabled() {
         sync.check();
         sync.sendLastChanges();
         assertTrue(calls.isEmpty());
@@ -126,12 +127,17 @@ class MobileSyncServiceTest {
     }
 
     @Test
-    void linkingSendsTheChapterAndShowsACode() throws Exception {
-        MobileSyncService.Link link = sync.link();
-        assertEquals(List.of("GET snapshot", "PUT snapshot", "POST pair/start", "GET pair/status"), calls);
+    void enablingSendsTheChapterAndPairingShowsACode() throws Exception {
+        assertThrows(MobileSyncService.SyncException.class, sync::pair);
+        assertEquals(List.of(), calls);
+        sync.enable();
+        assertEquals(List.of("GET actions", "PUT snapshot"), calls);
+        MobileSyncService.Link link = sync.pair();
+        assertEquals(List.of("GET actions", "POST pair/start", "GET pair/status"), calls.subList(2, calls.size()));
+        assertTrue(link.expiresInSeconds() > 590 && link.expiresInSeconds() <= 600, "" + link.expiresInSeconds());
         assertEquals("048291", link.code());
         assertTrue(link.url().endsWith("/mobile?code=048291") && !link.url().contains("//mobile"), link.url());
-        assertTrue(secret.matches("Bearer [A-Za-z0-9_-]{43}"));
+        assertTrue(secret.matches("Bearer [0-9a-f]{64}"));
         assertEquals(syncId, UUID.fromString(syncId).toString());
 
         assertEquals("Example Chapter", snapshot.at("/summary/chapterName").asText());
@@ -149,24 +155,110 @@ class MobileSyncServiceTest {
     }
 
     @Test
-    void theKeyIsEncryptedAndStaysOutOfTheDataFile() throws Exception {
-        sync.link();
+    void theKeyIsEncryptedAndInNoBackupOrExport() throws Exception {
+        sync.enable();
         String key = secret.substring("Bearer ".length());
         assertFalse(Files.readString(file()).contains(key));
         store.save();
-        String data = Files.readString(directory.resolve("store.json"));
-        assertFalse(data.contains(key) || data.contains(syncId));
+        BackupEncryptionService encryption = new BackupEncryptionService();
+        List<String> copies = new ArrayList<>(List.of(Files.readString(directory.resolve("store.json")), new String(store.exportData(), StandardCharsets.UTF_8)));
+        copies.add(new String(encryption.decrypt(encryption.encrypt(store.exportData(), "correct horse".toCharArray()), "correct horse".toCharArray()), StandardCharsets.UTF_8));
+
+        List<String> names = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(new java.io.ByteArrayInputStream(new FinanceDocumentService(store).handoffPackage("correct horse".toCharArray())))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                names.add(entry.getName());
+                byte[] content = zip.readAllBytes();
+                copies.add(new String(entry.getName().endsWith(".ddbk") ? encryption.decrypt(content, "correct horse".toCharArray()) : content, StandardCharsets.ISO_8859_1));
+            }
+        }
+        assertEquals(3, names.size(), "the backup, the summary and the instructions: " + names);
+        // The data file's own backup copy sits beside it, and holds no key either.
+        try (var files = Files.list(directory)) {
+            for (Path each : files.filter(Files::isRegularFile).filter(each -> !each.equals(file())).toList()) copies.add(Files.readString(each, StandardCharsets.ISO_8859_1));
+        }
+        for (String copy : copies) {
+            assertFalse(copy.contains(key) || copy.contains(syncId) || copy.contains("syncSecret"));
+        }
+        assertTrue(copies.get(2).contains("Alex Example"), "the backups were really read");
+    }
+
+    @Test
+    void aPaymentMarkedWhileTheLaptopIsClosedIsRecordedWhenItOpensAndStays() throws Exception {
+        sync.enable();
+        sync.sendLastChanges(); // DuesDesk quits.
+        markPaid(0, TODAY);
+        assertEquals(600.10, member("m1").getTotalOwed(), 0.001);
+
+        reopen();
+        service("system-secret").check(); // The first check after it opens.
+        assertEquals(450.05, member("m1").getTotalOwed(), 0.001);
+        assertEquals(45005, snapshot.at("/members/0/balanceCents").asLong());
+        assertTrue(actions.isEmpty());
+
+        reopen();
+        service("system-secret").check();
+        assertEquals(450.05, member("m1").getTotalOwed(), 0.001);
+        assertEquals(1, member("m1").getPaymentHistory().size());
+        assertTrue(member("m1").getInstallments().getFirst().isPaid());
+    }
+    private void reopen() {
+        store = new Store();
+        ReflectionTestUtils.setField(store, "DATA_FILE", directory.resolve("store.json").toString());
+        store.init();
+    }
+
+    @Test
+    void beingOfflineChangesNothingAndTheNextCycleCatchesUp() throws Exception {
+        sync.enable();
+        ReflectionTestUtils.setField(sync, "origin", "http://127.0.0.1:1");
+        ReflectionTestUtils.setField(sync, "nextCheck", Instant.EPOCH);
+        sync.check(); // Nothing is thrown.
+        assertTrue(sync.status().problem().contains("internet connection"));
+        assertTrue(store.changeMembershipStatus("m2", "Alumni").ok());
+        sync.check(); // Not yet: it waits for the next cycle.
+        Instant next = (Instant) ReflectionTestUtils.getField(sync, "nextCheck");
+        assertTrue(Duration.between(Instant.now(), next).toSeconds() <= 60);
+
+        ReflectionTestUtils.setField(sync, "origin", "http://127.0.0.1:" + server.getAddress().getPort());
+        ReflectionTestUtils.setField(sync, "nextCheck", Instant.EPOCH);
+        sync.check();
+        assertEquals("", sync.status().problem());
+        assertEquals("Alumni", snapshot.at("/members/1/status").asText());
+    }
+
+    @Test
+    void aChangeIsSentOnceSavingHasSettled() throws Exception {
+        MobileSyncService patient = new MobileSyncService(store, "system-secret"::toCharArray, store::companionFile, "Test store",
+                "http://127.0.0.1:" + server.getAddress().getPort(), Duration.ofSeconds(2), MobileSyncService.QUIET);
+        patient.enable();
+        calls.clear();
+        store.changeMembershipStatus("m2", "Inactive");
+        patient.check();
+        assertEquals(List.of(), calls, "more may be coming");
+        Files.setLastModifiedTime(directory.resolve("store.json"), java.nio.file.attribute.FileTime.from(Instant.now().minusSeconds(4)));
+        patient.check();
+        assertEquals(List.of("GET actions", "PUT snapshot"), calls);
+    }
+
+    @Test
+    void theKeyOnlyFollowsTheSitesOwnRedirect() {
+        String home = "https://duesdeskapp.com";
+        assertEquals("https://www.duesdeskapp.com", MobileSyncService.twin(home, "https://www.duesdeskapp.com/api/sync/snapshot"));
+        assertEquals(home, MobileSyncService.twin("https://www.duesdeskapp.com", "https://duesdeskapp.com/api/sync/snapshot"));
+        for (String elsewhere : List.of("http://www.duesdeskapp.com/", "https://www.duesdeskapp.com.example.org/", "https://example.org/", "https://www.duesdeskapp.com:8443/",
+                "https://me@www.duesdeskapp.com/", "//example.org/", "/login", "not a url")) assertEquals(null, MobileSyncService.twin(home, elsewhere), elsewhere);
     }
 
     @Test
     void aPaymentMarkedOnThePhoneIsRecordedOnceThenSentThenAcknowledged() throws Exception {
-        sync.link();
+        sync.enable();
         calls.clear();
         double cash = Finances.cashOnHand(store);
         markPaid(0, TODAY.minusDays(1));
         sync.syncNow();
 
-        assertEquals(List.of("GET snapshot", "PUT snapshot", "POST actions/ack"), calls);
+        assertEquals(List.of("GET actions", "PUT snapshot", "POST actions/ack"), calls);
         assertTrue(actions.isEmpty());
         assertEquals(450.05, member("m1").getTotalOwed(), 0.001);
         assertEquals(0, member("m1").getPastDueBalance(), 0.001);
@@ -180,7 +272,7 @@ class MobileSyncServiceTest {
 
     @Test
     void aSyncCutShortNeverMakesAChangeTwice() throws Exception {
-        sync.link();
+        sync.enable();
         fromPhone("UPDATE_MEMBER_STATUS", "memberId", "m2", "status", "Alumni");
         failOn = "POST actions/ack";
         failWith = 500;
@@ -209,7 +301,7 @@ class MobileSyncServiceTest {
         deposit.setReconciliationStatus("PENDING");
         store.recordProcessedEmails(List.of(deposit), java.util.Map.of(), null, null);
         double cash = Finances.cashOnHand(store);
-        sync.link();
+        sync.enable();
         markPaid(0, TODAY);
         sync.syncNow();
         assertEquals(cash, Finances.cashOnHand(store), 0.001, "the deposit was already in cash");
@@ -219,7 +311,7 @@ class MobileSyncServiceTest {
 
     @Test
     void changesThatNoLongerFitAreSkippedAndSaid() throws Exception {
-        sync.link();
+        sync.enable();
         markPaid(0, TODAY.plusDays(1)); // The phone is in a later time zone.
         markPaid(0, TODAY);
         fromPhone("UPDATE_MEMBER_STATUS", "memberId", "gone", "status", "Alumni");
@@ -239,18 +331,18 @@ class MobileSyncServiceTest {
 
     @Test
     void aChangeThatCanNotBeSavedStaysOnTheServer() throws Exception {
-        sync.link();
+        sync.enable();
         calls.clear();
         markPaid(0, TODAY);
         Object path = ReflectionTestUtils.getField(store, "DATA_FILE");
         Path blocked = Files.writeString(directory.resolve("a-file"), "");
         Path secretFile = file();
         MobileSyncService elsewhere = new MobileSyncService(store, "system-secret"::toCharArray, suffix -> suffix.isEmpty() ? directory.resolve("store.json") : secretFile,
-                "Test store", "http://127.0.0.1:" + server.getAddress().getPort(), Duration.ofSeconds(2));
+                "Test store", "http://127.0.0.1:" + server.getAddress().getPort(), Duration.ofSeconds(2), Duration.ZERO);
         ReflectionTestUtils.setField(store, "DATA_FILE", blocked.resolve("store.json").toString());
         assertThrows(MobileSyncService.SyncException.class, elsewhere::syncNow);
         ReflectionTestUtils.setField(store, "DATA_FILE", path);
-        assertEquals(List.of("GET snapshot"), calls);
+        assertEquals(List.of("GET actions"), calls);
         assertEquals(1, actions.size());
         assertEquals(600.10, member("m1").getTotalOwed(), 0.001);
         assertTrue(elsewhere.status().problem().contains("could not be saved"));
@@ -261,7 +353,7 @@ class MobileSyncServiceTest {
 
     @Test
     void theBackgroundCheckOnlySendsRealChanges() throws Exception {
-        sync.link();
+        sync.enable();
         calls.clear();
         sync.check();
         store.save(); // Written again with the same figures.
@@ -271,7 +363,7 @@ class MobileSyncServiceTest {
         store.changeMembershipStatus("m2", "Inactive");
         touch();
         sync.check();
-        assertEquals(List.of("GET snapshot", "PUT snapshot"), calls);
+        assertEquals(List.of("GET actions", "PUT snapshot"), calls);
         assertEquals("Inactive", snapshot.at("/members/1/status").asText());
 
         calls.clear();
@@ -289,7 +381,7 @@ class MobileSyncServiceTest {
 
     @Test
     void turningOffDeletesTheOnlineCopyEvenLater() throws Exception {
-        sync.link();
+        sync.enable();
         failOn = "DELETE snapshot";
         failWith = 503;
         assertTrue(sync.turnOff().contains("keep trying"));
@@ -306,27 +398,27 @@ class MobileSyncServiceTest {
         service("system-secret").check(); // The next time DuesDesk opens.
         assertEquals(null, snapshot);
         assertFalse(Files.exists(file()));
-        assertEquals("Phone access is off.", sync.turnOff());
+        assertEquals("Mobile Access is off.", sync.turnOff());
         String before = syncId;
-        sync.link();
+        sync.enable();
         assertFalse(before.equals(syncId), "linking again starts fresh");
     }
 
     @Test
     void aFirstLinkThatFailsLeavesItOff() {
-        failOn = "GET snapshot";
+        failOn = "GET actions";
         failWith = 404;
-        assertEquals("Phone access isn't available yet. Try again later.", assertThrows(MobileSyncService.SyncException.class, sync::link).getMessage());
+        assertEquals("Mobile Access isn't available yet. Try again later.", assertThrows(MobileSyncService.SyncException.class, sync::enable).getMessage());
         assertFalse(Files.exists(file()));
         server.stop(0);
-        assertTrue(assertThrows(MobileSyncService.SyncException.class, sync::link).getMessage().contains("internet connection"));
+        assertTrue(assertThrows(MobileSyncService.SyncException.class, sync::enable).getMessage().contains("internet connection"));
         assertFalse(Files.exists(file()));
         assertFalse(sync.status().on());
     }
 
     @Test
     void aKeyFromAnotherComputerCanBeTurnedOffAndReplaced() throws Exception {
-        sync.link();
+        sync.enable();
         MobileSyncService other = service("another-computer");
         other.check();
         assertTrue(other.status().problem().contains("can't be read"), other.status().problem());
@@ -341,7 +433,8 @@ class MobileSyncServiceTest {
     @Test
     void unlinkingCountsThePhones() throws Exception {
         phones = 2;
-        assertEquals(2, sync.link().phones());
+        sync.enable();
+        assertEquals(2, sync.pair().phones());
         assertEquals(2, sync.status().phones());
         assertEquals(2, sync.unlinkPhones());
         assertEquals(0, sync.status().phones());

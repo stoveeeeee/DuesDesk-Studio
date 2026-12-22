@@ -40,6 +40,7 @@ launch() { # port, "keep" to reuse the data already there
     local port="$1" store="$WORK/$1/store.json"
     stop_port "$port"; mkdir -p "$WORK/$port"
     if [ "${2:-}" != keep ] || [ ! -f "$store" ]; then
+        rm -f "$store".*.secret # Keys that the last run saved beside its data.
         node -e '
             const fs = require("fs"), data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
             Object.assign(data.settings, { appearanceMode: "system", cloudBackupEnabled: false, autoSendEnabled: false });

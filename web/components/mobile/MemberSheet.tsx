@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { remainingCents, type View } from "@/lib/sync/apply";
 import { MEMBER_STATUSES, type Installment, type Member, type MemberStatus } from "@/lib/sync/types";
 import { money, shortDay, today } from "@/lib/mobile/format";
@@ -23,6 +23,7 @@ export function MemberSheet({ member, view, cleared, message, onSend, onClose }:
   const dialog = useRef<HTMLDialogElement>(null);
   /** The installment whose button was tapped once. Money moves on the second tap. */
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [note, setNote] = useState("");
   const plans = view.snapshot.paymentPlans.filter((plan) => plan.memberId === member.id);
 
   useEffect(() => dialog.current?.showModal(), []);
@@ -38,6 +39,12 @@ export function MemberSheet({ member, view, cleared, message, onSend, onClose }:
   const changeStatus = (status: MemberStatus): void => {
     if (status === member.status) return;
     void onSend({ type: "UPDATE_MEMBER_STATUS", payload: { memberId: member.id, status } }, `${member.name} is now ${status}.`);
+  };
+  const addNote = (event: FormEvent): void => {
+    event.preventDefault();
+    if (!note.trim()) return;
+    setNote("");
+    void onSend({ type: "ADD_MEMBER_NOTE", payload: { memberId: member.id, note: note.trim() } }, `Note about ${member.name} saved.`);
   };
 
   return (
@@ -116,6 +123,16 @@ export function MemberSheet({ member, view, cleared, message, onSend, onClose }:
             </section>
           );
         })}
+
+        <form className={css.note} onSubmit={addNote}>
+          <label className={css.cardLabel} htmlFor="note">
+            Add a note
+          </label>
+          <textarea id="note" rows={2} maxLength={1000} value={note} placeholder="Goes in DuesDesk's change history" onChange={(event) => setNote(event.target.value)} />
+          <button type="submit" className={css.secondary} disabled={!note.trim()}>
+            Save note
+          </button>
+        </form>
       </div>
       <Toast message={message} />
     </dialog>

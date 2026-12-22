@@ -20,7 +20,7 @@ export const GET = route(async (request) => {
   return withSession(json(await readState(syncId)), token);
 });
 
-/** Desktop: phone access was turned off. Unlinks every phone and deletes everything kept for this chapter. */
+/** Desktop: Mobile Access was turned off. Unlinks every phone and deletes everything kept for this chapter. */
 export const DELETE = route(async (request) => {
   const { syncId } = await requireDesktop(request);
   await forgetDesktop(syncId);

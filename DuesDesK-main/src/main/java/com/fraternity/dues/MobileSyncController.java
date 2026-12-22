@@ -13,10 +13,10 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.util.Map;
 
-/** Phone access on the Settings page. */
+/** Mobile Access on the Settings page. */
 @Controller
 public class MobileSyncController {
-    private static final String SETTINGS = "redirect:/settings#phoneAccess";
+    private static final String SETTINGS = "redirect:/settings#mobileAccess";
 
     private final MobileSyncService sync;
 
@@ -39,12 +39,30 @@ public class MobileSyncController {
         }
     }
 
-    /** A code for one phone. Turns phone access on when it is off. */
-    @PostMapping("/settings/mobile/link")
-    @ResponseBody
-    public ResponseEntity<Object> link() {
+    @PostMapping("/settings/mobile/enable")
+    public String enable(RedirectAttributes redirect) {
         try {
-            return ResponseEntity.ok(sync.link());
+            sync.enable();
+            redirect.addFlashAttribute("toast", "Mobile Access is on. Pair your phone next.");
+        } catch (MobileSyncService.SyncException e) {
+            redirect.addFlashAttribute("toast", e.getMessage());
+        }
+        return SETTINGS;
+    }
+
+    /** For the "Last synced" pill, which stays current while Settings is open. */
+    @GetMapping("/settings/mobile/status")
+    @ResponseBody
+    public MobileSyncService.Status status() {
+        return sync.status();
+    }
+
+    /** A code for one phone. */
+    @PostMapping("/settings/mobile/pair")
+    @ResponseBody
+    public ResponseEntity<Object> pair() {
+        try {
+            return ResponseEntity.ok(sync.pair());
         } catch (MobileSyncService.SyncException e) {
             return ResponseEntity.status(502).body(Map.of("message", e.getMessage()));
         }
@@ -65,18 +83,18 @@ public class MobileSyncController {
     public String syncNow(RedirectAttributes redirect) {
         try {
             sync.syncNow();
-            redirect.addFlashAttribute("toast", "Phones are up to date.");
+            redirect.addFlashAttribute("toast", "Your phone is up to date.");
         } catch (MobileSyncService.SyncException e) {
             redirect.addFlashAttribute("toast", e.getMessage());
         }
         return SETTINGS;
     }
 
-    @PostMapping("/settings/mobile/unlink")
-    public String unlink(RedirectAttributes redirect) {
+    @PostMapping("/settings/mobile/revoke")
+    public String revoke(RedirectAttributes redirect) {
         try {
             int phones = sync.unlinkPhones();
-            redirect.addFlashAttribute("toast", phones == 1 ? "1 phone is unlinked." : phones + " phones are unlinked.");
+            redirect.addFlashAttribute("toast", phones == 1 ? "1 phone is unlinked. It needs a new code to get back in." : phones + " phones are unlinked.");
         } catch (MobileSyncService.SyncException e) {
             redirect.addFlashAttribute("toast", e.getMessage() + " No phone was unlinked.");
         }

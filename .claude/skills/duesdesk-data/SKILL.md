@@ -24,7 +24,7 @@ Java is in `DuesDesK-main/src/main/java/com/fraternity/dues`. `Store.java` and `
 | The AI service every copy uses by default; it holds the key | `advisor-proxy/` (test with `node --test advisor-proxy/test/*.test.js`) |
 | Taking names out of anything sent to an AI | `NameScrubber` |
 | Encrypted keys and passwords, kept out of exports | `SecretFile`, used by `SmsCredentialStore`, `MailCredentialStore` and `AiCredentialStore` |
-| Phone access: what is sent, when, and changes made on a phone | `MobileSnapshot`, `MobileSyncService`; the server and phone page are in `web/` |
+| Mobile Access: what is sent, when, and changes made on a phone | `MobileSnapshot`, `MobileSyncService`; the server and phone page are in `web/` |
 | Matching deposits to members | `PaymentMatcher` |
 | Venmo, Cash App, PayPal and Zelle links | `PaymentLinks` |
 | Activity log wording | `ActivityRecorder`, `ActivityWebConfig` |

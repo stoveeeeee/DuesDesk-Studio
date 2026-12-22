@@ -1,6 +1,12 @@
-import { HttpError, json, readBody, requirePhone, requireSameOrigin, route } from "@/lib/sync/http";
-import { appendAction, withinLimit } from "@/lib/sync/store";
+import { HttpError, json, readBody, requireDesktop, requirePhone, requireSameOrigin, route } from "@/lib/sync/http";
+import { appendAction, readActions, withinLimit } from "@/lib/sync/store";
 import { readAction } from "@/lib/sync/validate";
+
+/** Desktop: the phone changes it has not taken yet, oldest first. */
+export const GET = route(async (request) => {
+  const { syncId } = await requireDesktop(request);
+  return json({ actions: await readActions(syncId) });
+});
 
 /** Phone: one change for the desktop to apply. Sending the same id again is safe. */
 export const POST = route(async (request) => {

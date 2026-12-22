@@ -2,7 +2,7 @@
 
 The phone page at `/mobile` and the sync service at `/api/sync`, written as Next.js 15 routes for the duesdeskapp.com website. A treasurer opens the page on any phone, types a 6-digit code (or scans a QR code) from DuesDesk on the laptop, and sees the chapter's last sync even when the laptop is closed. There are no accounts.
 
-The desktop side is `MobileSyncService` in `DuesDesK-main`, under Settings, Phone access.
+The desktop side is `MobileSyncService` in `DuesDesK-main`, under Settings, Mobile Access.
 
 ## Add it to the website
 
@@ -31,12 +31,13 @@ X-DuesDesk-Sync-Id: <syncId>           a UUID
 | `POST /api/sync/pair/claim` | phone | `{code}` | a session cookie, for 90 days from the last visit |
 | `POST /api/sync/pair/revoke` | desktop | | `{revoked}`: how many phones were unlinked |
 | `GET /api/sync/pair/status` | desktop | | `{phones}`: how many are linked |
+| `GET /api/sync/actions` | desktop | | `{actions}`: only the changes waiting, for the check it makes every minute |
 | `POST /api/sync/actions` | phone | one action | `202` |
 | `POST /api/sync/actions/ack` | desktop | `{actionIds}` | `{removed}` |
 
-The QR code is the address `https://www.duesdeskapp.com/mobile?code=482910`.
+The QR code is the address `https://duesdeskapp.com/mobile?code=482910`. The bare domain redirects to `www.duesdeskapp.com`; the desktop follows that one step, and no other redirect, with its secret.
 
-**To sync:** `GET` the snapshot, apply its `actions` to the local file in order, `PUT` the new snapshot, and only then `ack`. In any other order a phone can briefly show the old amounts again. Skip an action that no longer fits, such as an installment that is already paid, and acknowledge it too.
+**To sync:** `GET` the `actions`, apply them to the local file in order, `PUT` the new snapshot, and only then `ack`. In any other order a phone can briefly show the old amounts again. Skip an action that no longer fits, such as an installment that is already paid, and acknowledge it too.
 
 ### Snapshot
 
@@ -58,7 +59,7 @@ The QR code is the address `https://www.duesdeskapp.com/mobile?code=482910`.
 | --- | --- | --- |
 | `MARK_PAYMENT_PAID` | `memberId`, `installmentId`, `paidOn` | `Store.settleInstallment`, which uses a deposit that is waiting to be matched when there is one |
 | `UPDATE_MEMBER_STATUS` | `memberId`, `status` | the roster status |
-| `ADD_MEMBER_NOTE` | `memberId`, `note` | `Store.addMemberNote`, in the change history. The page has no button for it yet |
+| `ADD_MEMBER_NOTE` | `memberId`, `note` | `Store.addMemberNote`, in the change history |
 
 Until the desktop takes an action, the page shows its effect with a "Pending desktop sync" pill, following the desktop's rule that a payment comes off what is overdue first. Cash on hand, the IHQ bill and clearance stay as the desktop last reported them.
 

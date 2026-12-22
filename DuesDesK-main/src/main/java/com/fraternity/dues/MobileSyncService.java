@@ -28,8 +28,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -39,8 +39,8 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 
 /**
- * Phone access: sends the chapter's {@link MobileSnapshot} to the sync service in {@code web/} and records what was
- * changed on a phone. It is off, and sends nothing, until the treasurer links a phone.
+ * Mobile Access: sends the chapter's {@link MobileSnapshot} to the sync service in {@code web/} and records what was
+ * changed on a phone. It is off, and sends nothing, until the treasurer enables it.
  *
  * <p>One sync is always: read the phone's changes, save them here, send the new snapshot, and only then acknowledge the
  * changes. Cut short at any point, the next sync finishes the job, and {@code applied} stops a change being made twice.
@@ -50,11 +50,15 @@ public class MobileSyncService {
     private static final Logger log = LoggerFactory.getLogger(MobileSyncService.class);
     static final String FILE_SUFFIX = ".mobile-sync.secret";
     static final String ACTIVITY = "DuesDesk Mobile";
-    /** How often to look for changes from a phone. A change made here is sent within seconds. */
-    private static final Duration CHECK_EVERY = Duration.ofMinutes(5);
+    /** How often to look for changes from a phone, and to try again when offline. */
+    private static final Duration CHECK_EVERY = Duration.ofSeconds(60);
+    /** A change made here is sent once nothing else has been saved for this long, so an import goes out as one. */
+    static final Duration QUIET = Duration.ofSeconds(3);
+    /** Sent again even when nothing changed, so the phone can tell the figures are current. */
     private static final Duration RESEND_EVERY = Duration.ofMinutes(30);
-    private static final Duration RETRY_AFTER = Duration.ofMinutes(2);
+    private static final Duration CODE_LASTS = Duration.ofMinutes(10);
     private static final int CHANGES_SHOWN = 5;
+    private static final DateTimeFormatter SHOWN_TODAY = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
     private static final DateTimeFormatter SHOWN_TIME = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US);
 
     /** One change made on a phone, as Settings lists it. */
@@ -63,7 +67,8 @@ public class MobileSyncService {
     /** For Settings. {@code leaving} means it is off here but the online copy still has to be deleted. */
     public record Status(boolean on, boolean leaving, int phones, String lastSynced, String problem, List<Change> changes, String storeName) {}
 
-    public record Link(String code, String url, String page, String expires, long expiresAt, int phones) {}
+    /** A code for one phone. {@code phones} is how many were linked before it. */
+    public record Link(String code, String url, String page, long expiresInSeconds, int phones) {}
 
     /** Something the treasurer should read. {@code status} is 0 when the service did not answer. */
     static class SyncException extends Exception {
@@ -82,12 +87,18 @@ public class MobileSyncService {
     private final String storeName;
     private final String address;
     private final Duration timeout;
+    private final Duration quiet;
     private final HttpClient http;
     private final ObjectMapper mapper = new ObjectMapper();
     /** Held for a whole sync, so two can never cross. */
     private final ReentrantLock lock = new ReentrantLock();
 
     private volatile String problem = "";
+    private volatile Instant lastSynced;
+    /** Where the service answers: {@code address}, or its www. twin once it has sent us there. */
+    private volatile String origin;
+    /** The service's clock minus ours, so a laptop with the wrong time still counts a code down correctly. */
+    private volatile Duration clockAhead = Duration.ZERO;
     private Instant nextCheck = Instant.EPOCH;
     private Instant lastSent = Instant.EPOCH;
     private String sentSnapshot = "";
@@ -95,15 +106,17 @@ public class MobileSyncService {
 
     @Autowired
     public MobileSyncService(Store store, SystemKeyStoreService keys, @Value("${mobile.sync.url:}") String address) {
-        this(store, keys::getOrCreateBackupPassword, store::companionFile, keys.storeName(), address, Duration.ofSeconds(15));
+        this(store, keys::getOrCreateBackupPassword, store::companionFile, keys.storeName(), address, Duration.ofSeconds(15), QUIET);
     }
 
-    MobileSyncService(Store store, SecretFile.RootSecret rootSecret, Function<String, Path> files, String storeName, String address, Duration timeout) {
+    MobileSyncService(Store store, SecretFile.RootSecret rootSecret, Function<String, Path> files, String storeName, String address, Duration timeout, Duration quiet) {
         this.store = store;
-        this.secret = new SecretFile(rootSecret, () -> files.apply(FILE_SUFFIX), "phone access key", "DuesDesk mobile sync key v1", "DuesDesk-mobile-sync");
+        this.secret = new SecretFile(rootSecret, () -> files.apply(FILE_SUFFIX), "Mobile Access key", "DuesDesk mobile sync key v1", "DuesDesk-mobile-sync");
         this.storeName = storeName;
         this.address = address.strip().replaceAll("/+$", "");
+        this.origin = this.address;
         this.timeout = timeout;
+        this.quiet = quiet;
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
@@ -117,36 +130,50 @@ public class MobileSyncService {
             List<Change> changes = new ArrayList<>();
             saved.path("changes").forEach(item -> changes.add(new Change(shownTime(item.path("at").asText()), item.path("text").asText(), item.path("ok").asBoolean())));
             boolean leaving = saved.path("leaving").asBoolean();
-            return new Status(!leaving, leaving, saved.path("phones").asInt(), shownTime(saved.path("lastSynced").asText()), problem, changes, storeName);
+            return new Status(!leaving, leaving, saved.path("phones").asInt(), shownTime(lastSynced == null ? saved.path("lastSynced").asText() : lastSynced.toString()), problem, changes, storeName);
         } catch (Exception e) {
-            log.warn("The phone access file could not be read: {}", e.getMessage());
-            return new Status(true, false, 0, "", "The key for phone access can't be read. Turn phone access off, then link your phone again.", List.of(), storeName);
+            log.warn("The Mobile Access file could not be read: {}", e.getMessage());
+            return new Status(true, false, 0, "", "The key for Mobile Access can't be read. Turn Mobile Access off and on, then pair your phone again.", List.of(), storeName);
         }
     }
 
-    /** Turns phone access on if it was off, sends the chapter, and gets a code for one phone. */
-    public Link link() throws SyncException {
+    /** Makes a key for this computer and sends the chapter. Stays off when the service can't be reached. */
+    public void enable() throws SyncException {
         lock.lock();
         try {
-            if (!AiAdvisorService.validEndpoint(address)) throw new SyncException(0, "Phone access isn't set up in this copy of DuesDesk.");
+            if (!AiAdvisorService.validEndpoint(address)) throw new SyncException(0, "Mobile Access isn't set up in this copy of DuesDesk.");
             if (details() != null && details().path("leaving").asBoolean()) forget();
-            boolean first = !secret.exists();
-            if (first) create();
+            if (secret.exists()) return;
+            create();
             try {
                 sync(true, timeout);
             } catch (SyncException e) {
                 // Nothing is online yet, unless the answer to the snapshot was lost on the way back.
-                if (first && lastSent.equals(Instant.EPOCH)) secret.clear();
-                else if (first) leave();
+                if (lastSent.equals(Instant.EPOCH)) clear();
+                else leave();
                 throw e;
             }
+        } catch (SyncException e) {
+            throw e;
+        } catch (Exception e) {
+            throw unreadable(e);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Sends the chapter's latest figures and gets a code for one phone. */
+    public Link pair() throws SyncException {
+        lock.lock();
+        try {
+            if (!status().on()) throw new SyncException(0, "Enable Mobile Access first.");
+            sync(true, timeout);
             JsonNode pairing = call("POST", "pair/start", null, identity(), timeout);
             String code = pairing.path("code").asText();
             if (!code.matches("\\d{6}")) throw trouble();
-            Instant expires = Instant.parse(pairing.path("expiresAt").asText());
-            URI home = URI.create(address);
-            return new Link(code, address + "/mobile?code=" + code, home.getAuthority().replaceFirst("^www\\.", "") + "/mobile",
-                    expires.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US)), expires.toEpochMilli(), countPhones());
+            Duration left = Duration.between(Instant.now().plus(clockAhead), Instant.parse(pairing.path("expiresAt").asText()));
+            return new Link(code, address + "/mobile?code=" + code, URI.create(address).getAuthority().replaceFirst("^www\\.", "") + "/mobile",
+                    Math.clamp(left.toSeconds(), 0, CODE_LASTS.toSeconds()), countPhones());
         } catch (SyncException e) {
             throw e;
         } catch (Exception e) {
@@ -199,21 +226,21 @@ public class MobileSyncService {
     public String turnOff() {
         lock.lock();
         try {
-            if (!secret.exists()) return "Phone access is off.";
+            if (!secret.exists()) return "Mobile Access is off.";
             try {
                 identity();
             } catch (Exception e) {
                 clear();
-                return "Phone access is off. The online copy deletes itself 90 days after the last sync.";
+                return "Mobile Access is off. The online copy deletes itself 90 days after the last sync.";
             }
             leave();
             forget();
-            return "Phone access is off and the online copy is deleted.";
+            return "Mobile Access is off and the online copy is deleted.";
         } catch (SyncException e) {
-            return "Phone access is off. The online copy could not be deleted yet, so DuesDesk will keep trying.";
+            return "Mobile Access is off. The online copy could not be deleted yet, so DuesDesk will keep trying.";
         } catch (Exception e) {
-            log.error("Phone access could not be turned off", e);
-            return "Phone access could not be turned off. Check the data folder and disk space.";
+            log.error("Mobile Access could not be turned off", e);
+            return "Mobile Access could not be turned off. Check the data folder and disk space.";
         } finally {
             lock.unlock();
         }
@@ -221,8 +248,14 @@ public class MobileSyncService {
 
     // ------------------------------------------------------------------ in the background
 
-    @Scheduled(initialDelay = 15, fixedDelay = 20, timeUnit = TimeUnit.SECONDS)
-    public void check() {
+    /** Hands the work to its own thread, so a slow connection never holds up reminders or backups. */
+    @Scheduled(initialDelay = 3, fixedDelay = 1, timeUnit = TimeUnit.SECONDS)
+    public void tick() {
+        if (secret.exists() && !lock.isLocked()) Thread.ofVirtual().name("duesdesk-mobile-sync").start(this::check);
+    }
+
+    /** Pulls and pushes when it is time, or when something was changed here and has settled. */
+    void check() {
         if (!secret.exists() || !lock.tryLock()) return;
         try {
             if (!secret.exists()) return; // Turned off just now.
@@ -234,16 +267,16 @@ public class MobileSyncService {
             if (!due) {
                 // Between checks, only a change made here is worth a request. After a problem, wait first.
                 long fileTime = fileTime();
-                if (!problem.isEmpty() || fileTime == seenFileTime) return;
+                if (!problem.isEmpty() || fileTime == seenFileTime || Math.abs(System.currentTimeMillis() - fileTime) < quiet.toMillis()) return;
                 boolean same = comparable(snapshot()).equals(sentSnapshot);
                 seenFileTime = fileTime;
                 if (same) return;
             }
             sync(true, timeout);
         } catch (SyncException e) {
-            log.warn("Phone sync: {}", e.getMessage());
+            // failed() has logged it, once, and the next cycle tries again.
         } catch (Exception e) {
-            problem = "The key for phone access can't be read. Turn phone access off, then link your phone again.";
+            problem = "The key for Mobile Access can't be read. Turn Mobile Access off and on, then pair your phone again.";
             nextCheck = Instant.now().plus(CHECK_EVERY);
             log.error("Phone sync failed", e);
         } finally {
@@ -295,8 +328,10 @@ public class MobileSyncService {
                 details.remove("applied");
                 saveDetails(details);
             }
+            if (!problem.isEmpty()) log.info("Mobile sync is working again");
             problem = "";
-            nextCheck = Instant.now().plus(CHECK_EVERY);
+            lastSynced = Instant.now();
+            nextCheck = lastSynced.plus(CHECK_EVERY);
         } catch (SyncException e) {
             failed(e);
             throw e;
@@ -313,16 +348,17 @@ public class MobileSyncService {
     }
 
     private void failed(SyncException e) {
+        if (!e.getMessage().equals(problem)) log.info("Mobile sync is waiting: {}", e.getMessage());
         problem = e.getMessage();
         sentSnapshot = "";
-        nextCheck = Instant.now().plus(RETRY_AFTER);
+        nextCheck = Instant.now().plus(CHECK_EVERY);
     }
 
     /** Makes the changes waiting from phones and returns the ids to acknowledge. */
     private List<String> takeChanges(Identity identity, Duration wait) throws Exception {
         JsonNode state;
         try {
-            state = call("GET", "snapshot", null, identity, wait);
+            state = call("GET", "actions", null, identity, wait);
         } catch (SyncException e) {
             if (e.status == 401) return List.of(); // Not registered yet: the snapshot that follows does it, or is refused too.
             throw e;
@@ -407,13 +443,13 @@ public class MobileSyncService {
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);
         reset();
-        secret.save(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes).toCharArray(), secret.details().put("syncId", UUID.randomUUID().toString()));
+        secret.save(HexFormat.of().formatHex(bytes).toCharArray(), secret.details().put("syncId", UUID.randomUUID().toString()));
     }
 
     private Identity identity() throws Exception {
         ObjectNode details = details();
         char[] key = secret.open();
-        if (details == null || key == null) throw new SyncException(0, "Link a phone first.");
+        if (details == null || key == null) throw new SyncException(0, "Enable Mobile Access first.");
         String value = new String(key);
         java.util.Arrays.fill(key, '\0');
         return new Identity(details.path("syncId").asText(), value);
@@ -457,6 +493,7 @@ public class MobileSyncService {
 
     private void reset() {
         problem = "";
+        lastSynced = null;
         sentSnapshot = "";
         lastSent = Instant.EPOCH;
         nextCheck = Instant.EPOCH;
@@ -465,7 +502,9 @@ public class MobileSyncService {
 
     private static String shownTime(String instant) {
         try {
-            return instant.isEmpty() ? "" : Instant.parse(instant).atZone(ZoneId.systemDefault()).format(SHOWN_TIME);
+            if (instant.isEmpty()) return "";
+            java.time.ZonedDateTime time = Instant.parse(instant).atZone(ZoneId.systemDefault());
+            return time.format(time.toLocalDate().equals(LocalDate.now()) ? SHOWN_TODAY : SHOWN_TIME);
         } catch (DateTimeParseException e) {
             return "";
         }
@@ -474,20 +513,22 @@ public class MobileSyncService {
     // ------------------------------------------------------------------ the service
 
     private JsonNode call(String method, String path, JsonNode body, Identity identity, Duration wait) throws SyncException {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address + "/api/sync/" + path)).timeout(wait)
-                .header("Authorization", "Bearer " + identity.secret()).header("X-DuesDesk-Sync-Id", identity.syncId());
-        if (body != null) request.header("Content-Type", "application/json");
-        request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
         HttpResponse<String> response;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            response = send(method, path, body, identity, wait);
+            String moved = twin(response);
+            if (moved != null) {
+                origin = moved;
+                response = send(method, path, body, identity, wait);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new SyncException(0, "The sync was stopped.");
         } catch (IOException e) {
-            log.warn("The phone service did not answer {} {}: {}", method, path, e.toString());
+            log.debug("The phone service did not answer {} {}", method, path, e);
             throw new SyncException(0, "The phone service did not answer. Check your internet connection.");
         }
+        response.headers().firstValue("date").ifPresent(this::readClock);
         int status = response.statusCode();
         if (status == 200) {
             try {
@@ -501,12 +542,47 @@ public class MobileSyncService {
         // The service names the field that was wrong, never what was in it.
         if (status == 400) log.error("The phone service refused {} {}: {}", method, path, response.body().length() > 300 ? "" : response.body());
         throw switch (status) {
-            case 401 -> new SyncException(status, "The phone service doesn't recognize this computer. Turn phone access off, then link your phone again.");
-            case 404, 405 -> new SyncException(status, "Phone access isn't available yet. Try again later.");
+            case 401 -> new SyncException(status, "The phone service doesn't recognize this computer. Turn Mobile Access off and on, then pair your phone again.");
+            case 404, 405 -> new SyncException(status, "Mobile Access isn't available yet. Try again later.");
             case 413 -> new SyncException(status, "The chapter is too large to send to a phone.");
             case 429 -> new SyncException(status, "Too many tries. Wait ten minutes, then try again.");
             default -> trouble();
         };
+    }
+
+    private HttpResponse<String> send(String method, String path, JsonNode body, Identity identity, Duration wait) throws IOException, InterruptedException {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(origin + "/api/sync/" + path)).timeout(wait)
+                .header("Authorization", "Bearer " + identity.secret()).header("X-DuesDesk-Sync-Id", identity.syncId());
+        if (body != null) request.header("Content-Type", "application/json");
+        request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * duesdeskapp.com sends every request on to www.duesdeskapp.com. That one step, between a site and its own www. name
+     * over HTTPS, is followed; the key never goes anywhere else. Null when the answer is not such a redirect.
+     */
+    private String twin(HttpResponse<?> response) {
+        return response.statusCode() != 307 && response.statusCode() != 308 ? null
+                : response.headers().firstValue("location").map(location -> twin(origin, location)).orElse(null);
+    }
+
+    static String twin(String origin, String location) {
+        try {
+            URI from = URI.create(origin), to = from.resolve(location);
+            if (from.getHost() == null || to.getHost() == null || !"https".equals(from.getScheme()) || !"https".equals(to.getScheme()) || to.getPort() != from.getPort() || to.getUserInfo() != null) return null;
+            return to.getHost().equals("www." + from.getHost()) || from.getHost().equals("www." + to.getHost()) ? "https://" + to.getAuthority() : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private void readClock(String date) {
+        try {
+            clockAhead = Duration.between(Instant.now(), java.time.ZonedDateTime.parse(date, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant());
+        } catch (DateTimeParseException e) {
+            clockAhead = Duration.ZERO;
+        }
     }
 
     private static SyncException trouble() {
@@ -514,7 +590,7 @@ public class MobileSyncService {
     }
 
     private static SyncException unreadable(Exception e) {
-        log.error("Phone access failed", e);
-        return new SyncException(0, "The key for phone access can't be read. Turn phone access off, then link your phone again.");
+        log.error("Mobile Access failed", e);
+        return new SyncException(0, "The key for Mobile Access can't be read. Turn Mobile Access off and on, then pair your phone again.");
     }
 }

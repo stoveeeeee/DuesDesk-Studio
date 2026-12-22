@@ -28,13 +28,13 @@
         .settings-cta .value { font-size: 13px; font-weight: 600; margin: .15rem 0 .6rem; }
         .settings-section { scroll-margin-top: 8.5rem; }
         .phone-link { display: flex; flex-wrap: wrap; align-items: center; gap: 1.25rem; padding: 1rem; margin-bottom: 1rem; border: 1px solid var(--border-subtle); background: var(--bg-subtle); }
-        .phone-link[hidden], #phoneActions[hidden] { display: none; }
-        #phoneActions { display: contents; }
+        .phone-link[hidden], .phone-qr[hidden] { display: none; }
         /* A QR code is read as dark on light with a clear edge, in either theme. */
         .phone-qr { width: 11rem; flex: none; background: #FFFFFF; line-height: 0; }
         .phone-qr svg { width: 100%; height: auto; display: block; }
         .phone-code { font-size: 2.25rem; font-weight: 700; line-height: 1.1; letter-spacing: .04em; color: var(--text-primary); user-select: text; }
         .phone-change { display: flex; gap: .6rem; padding: .5rem 0; border-top: 1px solid var(--border-subtle); }
+        .phone-change-text { min-width: 0; overflow-wrap: anywhere; }
         .phone-change time { flex: none; width: 8.5rem; color: var(--text-muted); }
         .settings-save-bar { position: sticky; bottom: 1rem; z-index: 5; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; padding: .85rem 1.25rem; background: var(--glass-bg); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid var(--glass-border); border-radius: var(--radius-pill); box-shadow: var(--shadow-pop); }
         .log-item { display: flex; align-items: flex-start; gap: .75rem; padding: 12px 14px; border-radius: 12px; }
@@ -75,7 +75,7 @@
                 <a href="#notifications"><i class="bi bi-bell" aria-hidden="true"></i>Notifications</a>
                 <a href="#messaging"><i class="bi bi-broadcast" aria-hidden="true"></i>Text messaging</a>
                 <a href="#advisor"><i class="bi bi-chat-square-text" aria-hidden="true"></i>Financial advisor</a>
-                <a href="#phoneAccess"><i class="bi bi-phone" aria-hidden="true"></i>Phone access</a>
+                <a href="#mobileAccess"><i class="bi bi-phone" aria-hidden="true"></i>Mobile access</a>
                 <a href="#venmoEmail"><i class="bi bi-envelope-check" aria-hidden="true"></i>Venmo email import</a>
                 <a href="#paymentLinks"><i class="bi bi-link-45deg" aria-hidden="true"></i>Payment links</a>
                 <a href="#treasury"><i class="bi bi-sliders" aria-hidden="true"></i>Treasury policies</a>
@@ -255,56 +255,54 @@
                 </div>
             </section>
 
-            <section class="surface-card settings-section" id="phoneAccess" aria-labelledby="phoneAccessTitle" th:if="${mobile != null}">
+            <section class="surface-card settings-section" id="mobileAccess" aria-labelledby="mobileAccessTitle" th:if="${mobile != null}">
                 <div class="card-head">
                     <div>
-                        <h3 class="section-title" id="phoneAccessTitle">Phone access</h3>
+                        <h3 class="section-title" id="mobileAccessTitle">Mobile Access (Cloud Sync)</h3>
                         <p class="section-subtitle">See the chapter and mark payments from your phone, even when this computer is closed. No account needed.</p>
                     </div>
-                    <span class="badge-status" id="phoneBadge" th:classappend="${!mobile.on()} ? ' badge-neutral' : (${mobile.problem().isEmpty()} ? ' badge-paid' : ' badge-warning')" th:text="${mobile.on()} ? 'On' : 'Off'"></span>
+                    <div class="d-flex flex-wrap justify-content-end gap-2">
+                        <span class="badge-status badge-neutral tabular-nums" id="mobileSynced" th:if="${mobile.on()}" th:text="${mobile.lastSynced().isEmpty()} ? 'Not synced yet' : 'Last synced ' + ${mobile.lastSynced()}"></span>
+                        <span class="badge-status" th:classappend="${mobile.on()} ? ' badge-paid' : ' badge-neutral'" th:text="${mobile.on()} ? 'On' : 'Off'"></span>
+                    </div>
                 </div>
                 <div class="card-body-pad">
-                    <div th:if="${mobile.on() and !mobile.problem().isEmpty()}" class="alert alert-warning small py-2" role="alert">
-                        <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i><span th:text="${mobile.problem()}"></span>
-                    </div>
+                    <p th:if="${mobile.on()}" class="small text-muted" id="mobileProblem" role="status" th:hidden="${mobile.problem().isEmpty()}"><i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i><span th:text="${mobile.problem()}"></span> DuesDesk tries again every minute.</p>
                     <p th:if="${mobile.leaving()}" class="small text-muted">The online copy could not be deleted yet. DuesDesk will keep trying while it is open.</p>
-                    <dl th:if="${mobile.on()}" class="row small mb-2">
-                        <dt class="col-5 col-md-3 fw-medium text-muted">Phones linked</dt>
-                        <dd class="col-7 col-md-9 mb-1 tabular-nums" id="phoneCount" th:text="${mobile.phones()}"></dd>
-                        <dt class="col-5 col-md-3 fw-medium text-muted">Last sent</dt>
-                        <dd class="col-7 col-md-9 mb-1 tabular-nums" id="phoneLastSent" th:text="${mobile.lastSynced().isEmpty()} ? 'Not yet' : ${mobile.lastSynced()}"></dd>
-                    </dl>
+                    <p class="small text-muted" th:unless="${mobile.on()}">Enabling this keeps a copy online: member names, statuses, balances, payment plans, social clearance, chair budgets, cash and the IHQ bill. It is sent over a secure connection but is not end-to-end encrypted. Phone numbers, emails, receipts and payment history stay on this computer.</p>
                     <div class="phone-link" id="phoneLink" hidden>
-                        <div class="phone-qr" id="phoneQr" role="img" aria-label="QR code that links a phone"></div>
+                        <div class="phone-qr" id="phoneQr" role="img" aria-label="QR code that pairs a phone"></div>
                         <div>
-                            <p class="small mb-1">Scan with your phone's camera, or open <strong id="phonePage"></strong> on it and enter</p>
+                            <p class="small mb-1" id="phoneHow">Scan with your phone's camera, or open <strong id="phonePage"></strong> on it and enter</p>
                             <div class="phone-code tabular-nums" id="phoneCode"></div>
-                            <p class="small text-muted mt-2 mb-0" id="phoneNote" role="status"></p>
+                            <p class="small text-muted mt-2 mb-0" id="phoneNote">Works once. Expires in <span class="tabular-nums" id="phoneTimer" role="timer"></span></p>
                         </div>
                     </div>
                     <div class="small mb-3" th:if="${!mobile.changes().isEmpty()}">
                         <div class="fw-semibold mb-1">Changes from your phone</div>
                         <div class="phone-change" th:each="change : ${mobile.changes()}">
                             <time class="tabular-nums" th:text="${change.at()}"></time>
-                            <span><i th:unless="${change.ok()}" class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i><span th:text="${change.text()}"></span></span>
+                            <span class="phone-change-text"><i th:unless="${change.ok()}" class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i><span th:text="${change.text()}"></span></span>
                         </div>
                     </div>
-                    <p class="small text-muted">Linking a phone keeps a copy online: member names, statuses, balances, payment plans, social clearance, chair budgets, cash and the IHQ bill. It is sent over a secure connection but is not end-to-end encrypted. Phone numbers, emails and payment history stay on this computer. Turning phone access off deletes the copy, and it deletes itself after 90 days without an update.</p>
-                    <div class="d-flex flex-wrap align-items-center gap-2">
-                        <button type="button" class="btn btn-fintech-primary btn-sm" id="phoneLinkButton" th:text="${mobile.on() and mobile.phones() > 0} ? 'Link Another Phone' : 'Link a Phone'"></button>
-                        <span id="phoneActions" th:hidden="${!mobile.on()}">
-                            <button type="submit" form="phoneSyncForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Syncing…">Sync Now</button>
-                            <button type="submit" form="phoneUnlinkForm" class="btn btn-fintech-outline btn-sm" th:if="${mobile.phones() > 0}" data-loading-label="Unlinking…">Unlink All Phones</button>
-                            <button type="submit" form="phoneOffForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Turning off…">Turn Off</button>
-                        </span>
+                    <div class="d-flex flex-wrap align-items-center gap-2" th:if="${mobile.on()}">
+                        <button type="button" class="btn btn-fintech-primary btn-sm" id="phonePair" th:text="${mobile.phones() > 0} ? 'Pair Another Phone' : 'Pair Phone'"></button>
+                        <button type="submit" form="mobileSyncForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Syncing…">Sync Now</button>
+                        <button type="submit" form="mobileRevokeForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Revoking…">Revoke Mobile Access</button>
+                        <button type="submit" form="mobileOffForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Turning off…">Turn Off</button>
                     </div>
-                    <form id="phoneSyncForm" th:action="@{/settings/mobile/sync}" method="post"></form>
-                    <form id="phoneUnlinkForm" th:action="@{/settings/mobile/unlink}" method="post"></form>
-                    <form id="phoneOffForm" th:action="@{/settings/mobile/off}" method="post"></form>
+                    <p class="small text-muted mt-3 mb-0" th:if="${mobile.on()}"><span class="tabular-nums" id="phoneCount" th:text="${mobile.phones() == 1} ? '1 phone paired.' : ${mobile.phones()} + ' phones paired.'"></span> Revoke Mobile Access unlinks every phone. Turn Off also deletes the online copy, which otherwise deletes itself after 90 days without an update.</p>
+                    <button type="submit" form="mobileEnableForm" class="btn btn-fintech-primary btn-sm" th:unless="${mobile.on()}" data-loading-label="Enabling…">Enable Mobile Access</button>
+                    <form id="mobileEnableForm" th:action="@{/settings/mobile/enable}" method="post"></form>
+                    <form id="mobileSyncForm" th:action="@{/settings/mobile/sync}" method="post"></form>
+                    <form id="mobileRevokeForm" th:action="@{/settings/mobile/revoke}" method="post"></form>
+                    <form id="mobileOffForm" th:action="@{/settings/mobile/off}" method="post"></form>
+                    <th:block th:if="${mobile.on()}">
                     <script src="/vendor/qrcode/qrcode.js"></script>
                     <script th:inline="none">
                         (function () {
-                            var button = document.getElementById('phoneLinkButton'), panel = document.getElementById('phoneLink'), note = document.getElementById('phoneNote'), timer = null;
+                            function $(id) { return document.getElementById(id); }
+                            var button = $('phonePair'), clock = null, asked = 0, asking = false;
 
                             function json(path, method) {
                                 return fetch('/settings/mobile/' + path, { method: method }).then(function (response) {
@@ -314,56 +312,73 @@
                                     });
                                 });
                             }
-                            function done() {
-                                clearTimeout(timer);
-                                // Shows the phone count, the last time sent and the other buttons.
-                                location.hash = 'phoneAccess';
-                                location.reload();
-                            }
-                            // The code is used on the phone, so this asks now and then whether that has happened.
-                            function wait(link) {
-                                clearTimeout(timer);
-                                timer = setTimeout(function () {
-                                    if (Date.now() >= link.expiresAt) {
-                                        document.getElementById('phoneQr').textContent = '';
-                                        document.getElementById('phoneCode').textContent = '';
-                                        note.textContent = 'That code has expired. Choose Link a Phone for a new one.';
+                            // Once a second: the countdown, and every fourth second whether a phone has used the code.
+                            function watch(link, ends) {
+                                clearInterval(clock);
+                                function step() {
+                                    var left = Math.max(0, Math.ceil((ends - Date.now()) / 1000));
+                                    $('phoneTimer').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+                                    if (left === 0) {
+                                        clearInterval(clock);
+                                        $('phoneQr').textContent = '';
+                                        $('phoneQr').hidden = true;
+                                        $('phoneCode').textContent = '';
+                                        $('phoneHow').textContent = 'That code has expired.';
+                                        $('phoneNote').hidden = true;
                                         return;
                                     }
+                                    if (asking || Date.now() - asked < 4000) return;
+                                    asking = true;
                                     json('phones', 'GET').then(function (now) {
-                                        if (now.phones > link.phones) done(); else wait(link);
-                                    }, function () { wait(link); });
-                                }, 4000);
+                                        if (now.phones <= link.phones) return;
+                                        clearInterval(clock);
+                                        location.hash = 'mobileAccess';
+                                        location.reload();
+                                    }, function () { /* offline for a moment */ }).then(function () { asking = false; asked = Date.now(); });
+                                }
+                                asked = Date.now();
+                                clock = setInterval(step, 1000);
+                                step();
                             }
+                            var how = $('phoneHow').innerHTML;
                             function show(link) {
                                 var code = window.qrcode(0, 'M');
                                 code.addData(link.url);
                                 code.make();
-                                document.getElementById('phoneQr').innerHTML = code.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
-                                document.getElementById('phoneCode').textContent = link.code.slice(0, 3) + ' ' + link.code.slice(3);
-                                document.getElementById('phonePage').textContent = link.page;
-                                note.textContent = 'Works once, until ' + link.expires + '. Waiting for your phone…';
-                                document.getElementById('phoneBadge').textContent = 'On';
-                                document.getElementById('phoneBadge').className = 'badge-status badge-paid';
-                                document.getElementById('phoneActions').hidden = false;
-                                panel.hidden = false;
-                                panel.scrollIntoView({ block: 'nearest' });
-                                wait(link);
+                                $('phoneHow').innerHTML = how;
+                                $('phonePage').textContent = link.page;
+                                $('phoneQr').innerHTML = code.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+                                $('phoneQr').hidden = $('phoneNote').hidden = false;
+                                $('phoneCode').textContent = link.code.slice(0, 3) + ' ' + link.code.slice(3);
+                                $('phoneLink').hidden = false;
+                                $('phoneLink').scrollIntoView({ block: 'nearest' });
+                                watch(link, Date.now() + link.expiresInSeconds * 1000);
                             }
                             button.addEventListener('click', function () {
                                 if (button.disabled) return;
                                 var label = button.textContent;
                                 button.disabled = true;
                                 button.textContent = 'Getting a code…';
-                                json('link', 'POST').then(show, function (error) {
+                                json('pair', 'POST').then(show, function (error) {
                                     window.duesDeskToast(error.message || 'A code could not be made. Try again.');
                                 }).then(function () {
                                     button.disabled = false;
                                     button.textContent = label;
                                 });
                             });
+                            // DuesDesk syncs by itself, so the pill has to keep up. This asks this computer only.
+                            setInterval(function () {
+                                if (document.hidden) return;
+                                json('status', 'GET').then(function (now) {
+                                    if (!now.on) return;
+                                    if (now.lastSynced) $('mobileSynced').textContent = 'Last synced ' + now.lastSynced;
+                                    $('mobileProblem').hidden = !now.problem;
+                                    $('mobileProblem').querySelector('span').textContent = now.problem;
+                                }, function () {});
+                            }, 15000);
                         })();
                     </script>
+                    </th:block>
                 </div>
             </section>
 

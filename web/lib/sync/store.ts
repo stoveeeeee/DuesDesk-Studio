@@ -158,6 +158,11 @@ export async function readState(syncId: string): Promise<SyncState> {
   };
 }
 
+/** Only what phones changed. The desktop asks every minute, so this is one small read. */
+export async function readActions(syncId: string): Promise<MobileAction[]> {
+  return (await redis().lrange<string>(keys.actions(syncId), 0, -1)).map((raw) => JSON.parse(raw) as MobileAction);
+}
+
 const APPEND_ONCE = `
 if redis.call("SISMEMBER", KEYS[2], ARGV[1]) == 1 then return 0 end
 if redis.call("LLEN", KEYS[1]) >= tonumber(ARGV[3]) then return -1 end

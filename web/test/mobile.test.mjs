@@ -130,6 +130,11 @@ test("a QR link pairs by itself, and changes show until the laptop takes them", 
   assert.equal((await sent).status(), 202);
   await sheet.getByRole("button", { name: "Alumni" }).tap();
   await page.waitForResponse("**/api/sync/actions");
+  await sheet.getByLabel("Add a note").fill("  Pays on Fridays ");
+  const noted = page.waitForResponse("**/api/sync/actions");
+  await sheet.getByRole("button", { name: "Save note" }).tap();
+  assert.equal(await sheet.getByLabel("Add a note").inputValue(), "");
+  await noted;
   await page.getByLabel("Close").tap();
   await page.locator("dialog").waitFor({ state: "detached" });
   assert.equal(await page.getByText("Pending desktop sync").count(), 1);
@@ -147,7 +152,8 @@ test("a QR link pairs by itself, and changes show until the laptop takes them", 
   await page.getByText("$875.50").waitFor();
 
   const { actions } = await (await laptop.call("GET", "snapshot")).json();
-  assert.deepEqual(actions.map((action) => action.type), ["MARK_PAYMENT_PAID", "UPDATE_MEMBER_STATUS"]);
+  assert.deepEqual(actions.map((action) => action.type), ["MARK_PAYMENT_PAID", "UPDATE_MEMBER_STATUS", "ADD_MEMBER_NOTE"]);
+  assert.equal(actions[2].payload.note, "Pays on Fridays");
   const saved = chapter();
   saved.members[2] = { ...saved.members[2], balanceCents: 45000, overdueCents: 0, status: "Alumni" };
   saved.paymentPlans[0].installments[1] = { ...saved.paymentPlans[0].installments[1], paidCents: 15000, overdue: false };

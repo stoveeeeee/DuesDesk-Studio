@@ -61,6 +61,8 @@ test("the whole trip: snapshot, code, claim, read, change, acknowledge", async (
   for (const change of changes) assert.equal((await phone("actions", { method: "POST", body: change, cookie })).status, 202);
   assert.deepEqual((await (await phone("snapshot", { cookie })).json()).actions, changes);
   assert.deepEqual((await (await laptop.call("GET", "snapshot")).json()).actions, changes, "the laptop sees them too, in order");
+  assert.deepEqual(await (await laptop.call("GET", "actions")).json(), { actions: changes }, "and can ask for just those");
+  assert.equal((await phone("actions", { cookie })).status, 401, "which is only for the laptop");
 
   const ack = await laptop.call("POST", "actions/ack", { actionIds: [changes[0].id, changes[2].id, randomUUID()] });
   assert.deepEqual([ack.status, await ack.json()], [200, { removed: 2 }]);
@@ -197,7 +199,7 @@ test("the log never holds a member's data", async () => {
   assert.doesNotMatch(server.log(), /Bailey|WRONGTYPE/);
 });
 
-test("turning phone access off deletes everything, and only for that desktop", async () => {
+test("turning Mobile Access off deletes everything, and only for that desktop", async () => {
   const laptop = desktop(server.base), other = desktop(server.base);
   for (const each of [laptop, other]) await each.call("PUT", "snapshot", chapter());
   const phones = async (each) => (await (await each.call("GET", "pair/status")).json()).phones;
