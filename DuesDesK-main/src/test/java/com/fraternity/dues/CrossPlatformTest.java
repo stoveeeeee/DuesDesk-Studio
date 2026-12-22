@@ -27,9 +27,9 @@ class CrossPlatformTest {
         Path home = Path.of("home", "sam");
         assertEquals(home.resolve("Library").resolve("Application Support").resolve("DuesDesk"),
                 AppPaths.appDataDir(AppPaths.Os.MAC, home, key -> null));
-        assertEquals(Path.of("C:", "Users", "sam", "AppData", "Local").resolve("DuesDesk"),
+        assertEquals(Path.of("C:", "Users", "sam", "AppData", "Local").resolve("DuesDesk Data"),
                 AppPaths.appDataDir(AppPaths.Os.WINDOWS, home, Map.of("LOCALAPPDATA", Path.of("C:", "Users", "sam", "AppData", "Local").toString())::get));
-        assertEquals(home.resolve("AppData").resolve("Local").resolve("DuesDesk"),
+        assertEquals(home.resolve("AppData").resolve("Local").resolve("DuesDesk Data"),
                 AppPaths.appDataDir(AppPaths.Os.WINDOWS, home, key -> null), "falls back when %LOCALAPPDATA% is missing");
         assertEquals(home.resolve(".local").resolve("share").resolve("DuesDesk"), AppPaths.appDataDir(AppPaths.Os.OTHER, home, key -> null));
 
@@ -50,6 +50,40 @@ class CrossPlatformTest {
         Files.createDirectories(legacy.getParent());
         Files.writeString(legacy, "{}");
         assertEquals(legacy, AppPaths.defaultDataFile(home, appData), "an existing ~/.fraternity-dues save keeps being used");
+    }
+
+    @Test
+    void windowsDataLeavesTheFolderTheInstallerDeletes() throws Exception {
+        Path install = tempDir.resolve("Local").resolve("DuesDesk");
+        Path data = tempDir.resolve("Local").resolve("DuesDesk Data");
+        assertEquals(data, AppPaths.leaveInstallFolder(install, data), "nothing to bring over on a new computer");
+
+        Files.createDirectories(install.resolve("receipts"));
+        Files.createDirectories(install.resolve("app"));
+        Files.createDirectories(install.resolve("runtime").resolve("bin"));
+        for (String program : new String[] {"DuesDesk.exe", "DuesDesk.ico", "app/app.jar", "runtime/bin/java.dll"}) Files.writeString(install.resolve(program), "program");
+        Files.writeString(install.resolve("store_data.json"), "roster");
+        Files.writeString(install.resolve("store_data.json.bak"), "older roster");
+        Files.writeString(install.resolve("receipts").resolve("r1.jpg"), "photo");
+
+        assertEquals(data, AppPaths.leaveInstallFolder(install, data));
+        assertEquals("roster", Files.readString(data.resolve("store_data.json")));
+        assertEquals("older roster", Files.readString(data.resolve("store_data.json.bak")));
+        assertEquals("photo", Files.readString(data.resolve("receipts").resolve("r1.jpg")));
+        assertEquals(false, Files.exists(data.resolve("app")) || Files.exists(data.resolve("runtime")) || Files.exists(data.resolve("DuesDesk.exe")));
+        assertEquals("roster", Files.readString(install.resolve("store_data.json")), "the original stays");
+
+        Files.writeString(data.resolve("store_data.json"), "newer roster");
+        AppPaths.leaveInstallFolder(install, data);
+        assertEquals("newer roster", Files.readString(data.resolve("store_data.json")), "an old copy never replaces newer data");
+    }
+
+    @Test
+    void theOldFolderIsStillUsedWhenItsDataCannotBeCopied() throws Exception {
+        Path install = Files.createDirectories(tempDir.resolve("DuesDesk"));
+        Files.writeString(install.resolve("store_data.json"), "roster");
+        Path blocked = Files.writeString(tempDir.resolve("DuesDesk Data"), "a file where the folder should be");
+        assertEquals(install, AppPaths.leaveInstallFolder(install, blocked));
     }
 
     @Test

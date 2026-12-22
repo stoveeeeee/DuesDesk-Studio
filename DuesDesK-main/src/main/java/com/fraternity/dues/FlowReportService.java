@@ -106,9 +106,7 @@ public class FlowReportService {
     public List<FlowRow> allRows() {
         List<FlowRow> rows = new ArrayList<>();
         // Archived members (moved off the roster by a semester rollover) keep their payments in the timeline.
-        List<Member> members = new ArrayList<>(store.getMembers());
-        members.addAll(store.getArchivedMembers());
-        for (Member member : members) {
+        for (Member member : store.getMembersIncludingArchived()) {
             if (member.getPaymentHistory() == null) continue;
             for (PaymentRecord payment : member.getPaymentHistory()) {
                 rows.add(new FlowRow(payment.getDate() == null ? "" : payment.getDate(), "Dues payment",
@@ -117,8 +115,8 @@ public class FlowReportService {
             }
         }
         for (FlowEntry entry : store.getFlowEntries()) {
-            // Reconciled entries already appear above as the member payment they became.
-            if ("RECONCILED".equals(entry.getReconciliationStatus())) continue;
+            // Reconciled entries already appear above as the member payment they became; dismissed ones don't count anywhere.
+            if (!Finances.countsAsCash(entry)) continue;
             rows.add(new FlowRow(entry.getDate() == null ? "" : entry.getDate(),
                     entry.getCategory() != null && !entry.getCategory().isBlank() ? entry.getCategory()
                             : (entry.getAmount() >= 0 ? "Inflow" : "Purchase"),

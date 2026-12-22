@@ -52,7 +52,8 @@ public class MemberDocumentService {
                         member.getEmail().isBlank() ? nullToEmpty(member.getStatus()) : member.getEmail()),
                 InfoBlock.of("Account details", "Status: " + nullToEmpty(member.getStatus()),
                         "Past due: " + money(member.getPastDueBalance()), "Paid this month: " + money(member.getPaidThisMonth())),
-                InfoBlock.callout("Current balance", money(member.getTotalOwed()), settled ? ExecutivePdf.GREEN : ExecutivePdf.INK)
+                InfoBlock.callout(Money.positive(member.getCreditBalance()) ? "Credit on account" : "Current balance",
+                        money(Money.positive(member.getCreditBalance()) ? member.getCreditBalance() : member.getTotalOwed()), settled ? ExecutivePdf.GREEN : ExecutivePdf.INK)
         ));
 
         float w = pdf.width();
@@ -100,17 +101,34 @@ public class MemberDocumentService {
                 new Column("Amount", w * 0.16f, true), new Column("Remaining", w * 0.16f, true)), installmentRows, "No payment plan installments recorded.");
 
         pdf.space(6);
+        List<SummaryLine> summary = new ArrayList<>();
+        // Balances brought in or typed in have no charge or payment behind them; this line makes the sum add up.
+        double forward = balanceForward(member);
+        if (Math.abs(forward) >= Money.HALF_CENT) summary.add(new SummaryLine("Balance forward / adjustments", signed(forward)));
+        summary.add(new SummaryLine("Total charged", money(charged)));
+        summary.add(new SummaryLine("Payments received", signed(-paid)));
+        summary.add(new SummaryLine("Dues credits", signed(-credited)));
+        if (Money.positive(member.getPastDueBalance())) summary.add(new SummaryLine("Past due, included below", money(member.getPastDueBalance())));
+        summary.add(Money.positive(member.getCreditBalance())
+                ? new SummaryLine("Credit on account", money(member.getCreditBalance()), true)
+                : new SummaryLine("Balance due", money(member.getTotalOwed()), true));
         pdf.totals("Payment instructions", List.of(
                 "Pay the balance due through the chapter's listed payment accounts, or hand a payment to the treasurer so it can be recorded against this account.",
                 "Payments apply to the earliest unpaid charge or installment first. Questions about any line above go to the chapter treasurer."
-        ), List.of(), List.of(
-                new SummaryLine("Total charged", money(charged)),
-                new SummaryLine("Payments received", "-" + money(paid)),
-                new SummaryLine("Dues credits", "-" + money(credited)),
-                new SummaryLine("Past due", money(member.getPastDueBalance())),
-                new SummaryLine("Balance due", money(member.getTotalOwed()), true)
-        ));
+        ), List.of(), summary);
         return pdf.finish();
+    }
+
+    /** The part of the balance that no listed charge, payment or credit explains. */
+    static double balanceForward(Member member) {
+        double charged = member.getCharges() == null ? 0 : member.getCharges().stream().mapToDouble(ChargeRecord::getAmount).sum();
+        double paid = member.getPaymentHistory() == null ? 0 : member.getPaymentHistory().stream().mapToDouble(PaymentRecord::getAmount).sum();
+        double credited = member.getCredits() == null ? 0 : member.getCredits().stream().mapToDouble(MemberCredit::getAmount).sum();
+        return Money.cents(member.getTotalOwed() - member.getCreditBalance() - (charged - paid - credited));
+    }
+
+    private String signed(double amount) {
+        return Math.abs(amount) < Money.HALF_CENT ? money(0) : (amount < 0 ? "-" : "") + money(Math.abs(amount));
     }
 
     public byte[] receiptPdf(Member member, PaymentRecord payment) throws IOException {
@@ -152,7 +170,7 @@ public class MemberDocumentService {
         java.util.ArrayList<StatementRow> rows = new java.util.ArrayList<>();
         List<PaymentRecord> payments = member.getPaymentHistory() == null ? List.of() : member.getPaymentHistory();
         for (PaymentRecord payment : payments) {
-            rows.add(new StatementRow(payment.getDate(), "Payment", payment.getDescription(), payment.getAmount()));
+            rows.add(new StatementRow(payment.getDate(), "Payment", payment.getDescription(), -payment.getAmount()));
         }
         if (member.getCredits() != null) {
             for (MemberCredit credit : member.getCredits()) {
@@ -165,13 +183,15 @@ public class MemberDocumentService {
                         "Charge", charge.getDescription(), charge.getAmount()));
             }
         }
+        double forward = balanceForward(member);
+        if (Math.abs(forward) >= Money.HALF_CENT) rows.add(new StatementRow("", "Balance forward", "Balance forward / adjustments", forward));
         rows.sort(java.util.Comparator.comparing(row -> row.date() == null ? "" : row.date()));
         for (StatementRow row : rows) {
             appendCsv(csv, row.date(), row.type(), row.description(),
                     String.format(java.util.Locale.US, "%.2f", row.amount()));
         }
         appendCsv(csv, "", "Current balance", member.getName(),
-                String.format(java.util.Locale.US, "%.2f", member.getTotalOwed()));
+                String.format(java.util.Locale.US, "%.2f", member.getTotalOwed() - member.getCreditBalance()));
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 

@@ -73,16 +73,12 @@ public class FinanceDocumentService {
 
     /** One anonymous page for chapter meetings: cash position, collection rate, upcoming bills, uncollected balance. */
     public byte[] meetingPacketPdf() throws IOException {
-        AppSettings settings = store.getSettings();
         List<Member> members = store.getMembers();
-        double totalOwed = members.stream().mapToDouble(Member::getTotalOwed).sum();
-        double cashPayments = duesReceived(members);
-        double billed = totalOwed + cashPayments;
-        double collectionRate = billed > 0 ? cashPayments / billed * 100.0 : 100.0;
-        double cashEstimate = estimatedCash(settings);
-        List<String[]> bills = upcomingBills(settings);
-        double billTotal = 0;
-        for (String[] bill : bills) billTotal += Double.parseDouble(bill[3]);
+        double totalOwed = Finances.owed(members);
+        double collectionRate = Finances.collectionRate(members);
+        double cashEstimate = Finances.cashOnHand(store);
+        List<Finances.Bill> bills = Finances.upcomingBills(store, LocalDate.now());
+        double billTotal = Money.cents(bills.stream().mapToDouble(Finances.Bill::amount).sum());
 
         ExecutivePdf pdf = new ExecutivePdf(chapter(), "Chapter Meeting Packet", false);
         pdf.letterhead("Chapter Meeting Packet  |  Anonymous financial summary", "Executive Financial Summary", List.of(
@@ -98,8 +94,7 @@ public class FinanceDocumentService {
 
     public Position position() {
         List<Member> members = store.getMembers();
-        return new Position(Money.cents(estimatedCash(store.getSettings())),
-                Money.cents(members.stream().mapToDouble(Member::getTotalOwed).sum()),
+        return new Position(Finances.cashOnHand(store), Finances.owed(members),
                 (int) members.stream().filter(member -> "Member".equals(member.getMembershipStatus())).count(),
                 members.size());
     }
@@ -113,50 +108,20 @@ public class FinanceDocumentService {
     public TermPerformance termPerformance() {
         AppSettings settings = store.getSettings();
         List<Member> members = store.getMembers();
-        double owed = members.stream().mapToDouble(Member::getTotalOwed).sum();
-        double collected = duesReceived(members);
+        double owed = Finances.owed(members);
+        double collected = Finances.duesCollected(members);
         double billed = owed + collected;
         List<ChairBudget> budgets = store.getChairBudgets();
         double budgeted = budgets.stream().mapToDouble(ChairBudget::getBudgetCap).sum();
         double spent = budgets.stream().mapToDouble(ChairBudget::getSpent).sum();
         return new TermPerformance(settings.getCurrentTermName(), Money.cents(collected), Money.cents(billed),
-                billed > 0 ? collected / billed * 100.0 : 100.0, Money.cents(owed), Money.cents(budgeted),
+                Finances.collectionRate(members), Money.cents(owed), Money.cents(budgeted),
                 Money.cents(spent), Money.cents(budgeted - spent), budgets.size(),
                 (int) budgets.stream().filter(budget -> budget.getRemaining() < 0).count(),
-                Money.cents(estimatedCash(settings)), members.size(), "AES-256-GCM");
+                Finances.cashOnHand(store), members.size(), "AES-256-GCM");
     }
 
-    private double estimatedCash(AppSettings settings) {
-        double ledgerNet = store.getFlowEntries().stream()
-                .filter(entry -> !"IGNORED".equals(entry.getReconciliationStatus()))
-                .mapToDouble(FlowEntry::getAmount).sum();
-        return settings.getOpeningCashBalance() + ledgerNet;
-    }
-
-    /** Dues received: every recorded payment, plus this month's paid amount not yet in the payment history. */
-    private static double duesReceived(List<Member> members) {
-        double cashPayments = 0;
-        java.time.YearMonth currentMonth = java.time.YearMonth.now();
-        for (Member member : members) {
-            double allHistory = 0;
-            double currentMonthHistory = 0;
-            if (member.getPaymentHistory() != null) {
-                for (PaymentRecord payment : member.getPaymentHistory()) {
-                    allHistory += payment.getAmount();
-                    try {
-                        if (java.time.YearMonth.from(LocalDate.parse(payment.getDate().substring(0, 10)))
-                                .equals(currentMonth)) currentMonthHistory += payment.getAmount();
-                    } catch (RuntimeException ignored) {
-                        continue;
-                    }
-                }
-            }
-            cashPayments += allHistory + Math.max(0, member.getPaidThisMonth() - currentMonthHistory);
-        }
-        return cashPayments;
-    }
-
-    private byte[] meetingPacketBody(ExecutivePdf pdf, List<String[]> bills, double cashEstimate, double collectionRate,
+    private byte[] meetingPacketBody(ExecutivePdf pdf, List<Finances.Bill> bills, double cashEstimate, double collectionRate,
                                      double billTotal, double totalOwed) throws IOException {
         pdf.kpiBand(List.of(
                 new Kpi("Estimated cash on hand", money(cashEstimate), cashEstimate < 0 ? ExecutivePdf.RED : ExecutivePdf.INK),
@@ -167,16 +132,23 @@ public class FinanceDocumentService {
         float w = pdf.width();
         pdf.section("Upcoming chapter bills");
         List<List<Cell>> rows = new ArrayList<>();
-        for (String[] bill : bills.stream().limit(6).toList()) {
-            rows.add(List.of(Cell.bold(bill[0]), Cell.muted(bill[1]), Cell.pill(bill[2], "Overdue".equals(bill[2]) ? Tone.DANGER : "Due soon".equals(bill[2]) ? Tone.WARNING : Tone.NEUTRAL),
-                    Cell.bold(money(Double.parseDouble(bill[3])))));
+        LocalDate today = LocalDate.now();
+        for (Finances.Bill bill : bills.stream().limit(6).toList()) {
+            String status = bill.status(today);
+            rows.add(List.of(Cell.bold(safe(bill.name())), Cell.muted(bill.due().toString()),
+                    Cell.pill(status, "Overdue".equals(status) ? Tone.DANGER : "Due soon".equals(status) ? Tone.WARNING : Tone.NEUTRAL),
+                    Cell.bold(money(bill.amount()))));
+        }
+        if (bills.size() > 6) {
+            rows.add(List.of(Cell.muted((bills.size() - 6) + " more"), Cell.muted(""), Cell.muted(""),
+                    Cell.bold(money(bills.stream().skip(6).mapToDouble(Finances.Bill::amount).sum()))));
         }
         pdf.table(List.of(new Column("Description", w * 0.46f, false), new Column("Due date", w * 0.18f, false),
                 new Column("Status", w * 0.16f, false), new Column("Amount", w * 0.20f, true)), rows, "No upcoming bills entered.");
         pdf.space(8);
         pdf.totals("Notes for the chapter", List.of(
-                "Estimated cash on hand is the configured opening cash balance plus imported and recorded ledger activity. It should be verified against the bank statement.",
-                "Dues collected is the share of everything billed this term that has been received so far.",
+                "Estimated cash on hand is the opening cash balance plus every dues payment and Cash Flow entry. It should be verified against the bank statement.",
+                "Dues collected is the share of everything billed to the current roster that has been received so far.",
                 "This packet is anonymous: no member names or individual balances appear in it."
         ), List.of(), List.of(
                 new SummaryLine("Estimated cash on hand", money(cashEstimate)),
@@ -210,11 +182,8 @@ public class FinanceDocumentService {
     private byte[] handoffSummaryPdf() throws IOException {
         AppSettings settings = store.getSettings();
         List<Member> members = store.getMembers();
-        double owed = members.stream().mapToDouble(Member::getTotalOwed).sum();
-        double ledger = store.getFlowEntries().stream()
-                .filter(entry -> !"IGNORED".equals(entry.getReconciliationStatus()))
-                .mapToDouble(FlowEntry::getAmount).sum();
-        double cash = settings.getOpeningCashBalance() + ledger;
+        double owed = Finances.owed(members);
+        double cash = Finances.cashOnHand(store);
         long pastDue = members.stream().filter(member -> member.getPastDueBalance() > 0).count();
 
         ExecutivePdf pdf = new ExecutivePdf(chapter(), "Officer Handoff Summary", false);
@@ -243,7 +212,7 @@ public class FinanceDocumentService {
         pdf.paragraph("4. Review balances and reconnect any external messaging service.");
         pdf.space(10);
         pdf.totals("Handoff verification checklist", List.of(
-                "The estimate uses the configured opening cash balance plus imported ledger activity.",
+                "The estimate uses the opening cash balance plus every dues payment and Cash Flow entry.",
                 "Verify the balance against the bank statement during transition.",
                 "Confirm the roster, unpaid balances, settings and ledger match what the outgoing treasurer reported.",
                 ""
@@ -254,32 +223,6 @@ public class FinanceDocumentService {
                 new SummaryLine("Estimated cash on hand", money(cash), true)
         ));
         return pdf.finish();
-    }
-
-    /** Each bill as {description, due date, status, amount}. */
-    private List<String[]> upcomingBills(AppSettings settings) {
-        List<String[]> bills = new ArrayList<>();
-        LocalDate today = LocalDate.now();
-        for (String raw : settings.getUpcomingBills().lines().map(String::trim).filter(line -> !line.isBlank()).toList()) {
-            String[] fields = raw.split("\\|", -1);
-            if (fields.length != 3 || fields[0].isBlank()) {
-                throw new IllegalStateException("An upcoming bill is invalid. Use Description | YYYY-MM-DD | Amount.");
-            }
-            LocalDate date;
-            double amount;
-            try {
-                date = LocalDate.parse(fields[1].trim());
-                amount = Double.parseDouble(fields[2].trim());
-            } catch (RuntimeException e) {
-                throw new IllegalStateException("An upcoming bill has an invalid date or amount.", e);
-            }
-            if (!Double.isFinite(amount) || amount < 0) {
-                throw new IllegalStateException("Upcoming bill amounts must be non-negative numbers.");
-            }
-            String status = date.isBefore(today) ? "Overdue" : !date.isAfter(today.plusDays(14)) ? "Due soon" : "Scheduled";
-            bills.add(new String[] {safe(fields[0].trim()), date.toString(), status, String.format(Locale.US, "%.2f", amount)});
-        }
-        return List.copyOf(bills);
     }
 
     private void addZipEntry(ZipOutputStream zip, String name, byte[] content) throws IOException {

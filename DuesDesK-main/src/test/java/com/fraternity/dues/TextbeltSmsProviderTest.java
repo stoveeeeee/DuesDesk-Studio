@@ -242,6 +242,40 @@ class TextbeltSmsProviderTest {
     }
 
     @Test
+    void creditsAreCountedByMessagePart() {
+        assertEquals(0, TextCredits.needed(" "));
+        assertEquals(1, TextCredits.needed("a".repeat(160)));
+        assertEquals(2, TextCredits.needed("a".repeat(161)));
+        assertEquals(2, TextCredits.needed("a".repeat(306)));
+        assertEquals(3, TextCredits.needed("a".repeat(307)));
+        assertEquals(2, TextCredits.needed("a".repeat(159) + "€"), "takes the room of two");
+        assertEquals(1, TextCredits.needed("a".repeat(68) + "\uD83D\uDE00"));
+        assertEquals(2, TextCredits.needed("a".repeat(70) + "’"), "a curly apostrophe shortens the whole text");
+    }
+
+    @Test
+    void lowCreditsWarnOnceAndRunningOutWarnsEveryDayOnlyWhileTextingIsOn() throws Exception {
+        TextbeltSmsProvider textbelt = connected();
+        NotificationService alerts = new NotificationService(store, null, new SmsService(store, textbelt));
+        LocalDate today = LocalDate.of(2026, 12, 22);
+        java.util.function.Function<LocalDate, List<NotificationService.Alert>> credits =
+                day -> alerts.currentAlerts(day).stream().filter(alert -> "credits".equals(alert.kind())).toList();
+        assertTrue(credits.apply(today).isEmpty(), "nothing is known yet");
+        textbelt.checkQuota();
+        assertTrue(credits.apply(today).isEmpty(), "38 is above the warning");
+        store.getSettings().setSmsLowCredits(38);
+        assertEquals("Only 38 Textbelt credits left", credits.apply(today).getFirst().title());
+        assertEquals(credits.apply(today).getFirst().key(), credits.apply(today.plusDays(1)).getFirst().key(), "mentioned once a month");
+
+        answer = sent(0);
+        assertTrue(new SmsService(store, textbelt).sendQueued(member(1), List.of(), "Hi").sent());
+        assertEquals("No texting credits left", credits.apply(today).getFirst().title());
+        assertFalse(credits.apply(today).getFirst().key().equals(credits.apply(today.plusDays(1)).getFirst().key()));
+        credentials.save(null, false);
+        assertTrue(credits.apply(today).isEmpty(), "off means no warnings");
+    }
+
+    @Test
     void theKeyIsEncryptedAndStaysOutOfTheDataFileAndExports() throws Exception {
         connected();
         Path file = store.companionFile(SmsCredentialStore.FILE_SUFFIX);
@@ -267,7 +301,7 @@ class TextbeltSmsProviderTest {
     @Test
     void settingsCheckTheKeyAndOfferToRemoveOldSignInDetails() throws Exception {
         TextbeltSmsProvider textbelt = provider(true, "");
-        SmsSettingsController settings = new SmsSettingsController(credentials, textbelt);
+        SmsSettingsController settings = new SmsSettingsController(credentials, textbelt, store);
         assertEquals("Enter your Textbelt API key.", toast(settings, ""));
         assertTrue(toast(settings, "has a space in it").contains("doesn't look like"));
         assertTrue(toast(settings, KEY + "_test").contains("without _test"));
@@ -291,7 +325,7 @@ class TextbeltSmsProviderTest {
 
     private static String toast(SmsSettingsController settings, String key) {
         RedirectAttributesModelMap redirect = new RedirectAttributesModelMap();
-        settings.save(key, true, redirect);
+        settings.save(key, true, null, redirect);
         return (String) redirect.getFlashAttributes().get("toast");
     }
 }

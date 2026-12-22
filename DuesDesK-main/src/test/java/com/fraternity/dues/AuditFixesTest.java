@@ -60,8 +60,8 @@ class AuditFixesTest {
         store.addResident(new Resident("r1", "Ana", "555", "1A", 500, 1.10, 0));
         RentController controller = new RentController(store, new SmsService(store));
 
-        controller.recordRentPayment("r1", 0.90, new RedirectAttributesModelMap());
-        controller.recordRentPayment("r1", 0.20, new RedirectAttributesModelMap());
+        controller.recordRentPayment("r1", 0.90, "", true, new RedirectAttributesModelMap());
+        controller.recordRentPayment("r1", 0.20, "", true, new RedirectAttributesModelMap());
 
         Resident resident = store.findResidentById("r1").orElseThrow();
         assertEquals(0.0, resident.getBalanceDue());
@@ -131,7 +131,7 @@ class AuditFixesTest {
 
     @Test
     void singleInstallmentDescriptionWithCommaIsKept() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.addInstallments(eq("m2"), org.mockito.ArgumentMatchers.anyList())).thenReturn(true);
         DashboardController controller = new DashboardController(store, new SmsService(store));
         LinkedMultiValueMap<String, String> form = new LinkedMultiValueMap<>();
@@ -197,7 +197,7 @@ class AuditFixesTest {
         Locale previous = Locale.getDefault();
         try {
             Locale.setDefault(Locale.GERMANY);
-            Store store = mock(Store.class);
+            Store store = StoreMock.create();
             AppSettings settings = new AppSettings();
             settings.setSmsTemplate("{name}: {pastDue} of {totalOwed}");
             settings.setRentSmsTemplate("{name} owes {balanceDue}");
@@ -207,7 +207,7 @@ class AuditFixesTest {
             assertEquals("Jo: 250.50 of 1234.00",
                     sms.formatMessage(new Member("m", "Jo", "555", 1234, 250.5, 0, "Delinquent", "Never", false)));
             assertEquals("Ana owes 12.30", sms.formatRentMessage(new Resident("r", "Ana", "555", "1A", 500, 12.3, 0)));
-            assertTrue(SpendingAdvisor.evaluate(100, 1234.5, 95, 0, 0).reasons().getFirst().contains("$1,234.50"));
+            assertEquals("$1,234.50", FinancialSnapshotService.money(1234.5));
         } finally {
             Locale.setDefault(previous);
         }

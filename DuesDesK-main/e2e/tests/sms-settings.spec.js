@@ -112,6 +112,32 @@ test('a Textbelt key saves, shows its credits, tests, sends and is removed, and 
     await expect(state).toHaveText('Not set up');
 });
 
+test('credits are shown where texts are sent, with a warning when they run low', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('[data-sms-credits], #sequenceCredits')).toHaveCount(0);
+    await page.request.post('/settings/sms', { form: { apiKey: KEY, enabled: 'true', lowCredits: '40' } });
+    await page.request.post('/settings/sms/quota');
+    await openQueue(page, 2);
+    await expect(page.locator('[data-sms-credits]')).toHaveText('Only 38 Textbelt credits left');
+    const note = page.locator('#tqCredits');
+    await page.fill('#tqMessage', 'a'.repeat(160));
+    await expect(note).toHaveText(/^Sending automatically uses about 1 credit, \d+ for all 2\. 38 left\.$/);
+    await page.fill('#tqMessage', 'a'.repeat(161));
+    await expect(note).toContainText('about 2 credits');
+    await page.fill('#tqMessage', 'a'.repeat(70) + '\u2019');
+    await expect(note).toContainText('about 2 credits');
+    await page.click('#tqAuto');
+    await expect(page.locator('#tqCount')).toHaveText('2 of 2');
+    await expect(note).toContainText('37 left.');
+    await page.click('#tqClose');
+    await page.goto('/settings');
+    await expect(page.locator('#smsLowCredits')).toHaveValue('40');
+    await expect(page.locator('body')).toContainText('Automatic reminders stop when they run out');
+    await page.request.post('/settings/sms', { form: { enabled: 'true', lowCredits: '20' } });
+    await page.goto('/');
+    await expect(page.locator('[data-sms-credits]')).toHaveText('37 Textbelt credits left');
+});
+
 test('sending a list stops at the last credit and says who is left', async ({ page }) => {
     await page.request.post('/settings/sms', { form: { apiKey: KEY, enabled: 'true' } });
     credits = 2;

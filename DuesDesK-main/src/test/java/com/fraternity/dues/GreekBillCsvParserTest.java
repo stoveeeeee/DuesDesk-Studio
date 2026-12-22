@@ -15,12 +15,13 @@ class GreekBillCsvParserTest {
                 + "102,Ann,Lee,a@x.edu,Inactive,Initiate,2026,,,\n"
                 + "103,Bo,\"Jones, Jr\",b@x.edu,Active,New Member,2028,,,$0.00\n";
         List<GreekBillCsvParser.Row> rows = GreekBillCsvParser.parse(csv);
-        assertEquals(2, rows.size());
+        assertEquals(List.of(Member.MEMBER, Member.INACTIVE, Member.MEMBER), rows.stream().map(GreekBillCsvParser.Row::roster).toList());
+        assertEquals("101", rows.get(0).greekBillId());
         assertEquals("John Smith", rows.get(0).name());
         assertEquals(1500.50, rows.get(0).totalOwed(), 0.001);
         assertEquals(300.0, rows.get(0).pastDue(), 0.001);
         assertNull(rows.get(0).phone());
-        assertEquals("Bo Jones, Jr", rows.get(1).name());
+        assertEquals("Bo Jones, Jr", rows.get(2).name());
     }
 
     @Test

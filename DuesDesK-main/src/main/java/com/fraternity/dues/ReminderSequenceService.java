@@ -185,6 +185,24 @@ public class ReminderSequenceService {
 
     // ------------------------------------------------------------------ running
 
+    /** The text a step sends, or null when it sends none: officer review, or a muted member. */
+    private String text(Plan plan) {
+        AppSettings settings = store.getSettings();
+        String template = switch (plan.stage()) {
+            case ReminderStep.FRIENDLY -> settings.getSmsTemplate();
+            case ReminderStep.FIRM -> settings.getSequenceFirmTemplate();
+            case ReminderStep.NOTICE -> settings.getSequenceNoticeTemplate();
+            default -> null;
+        };
+        if (template == null || plan.member().isMuteReminders()) return null;
+        return smsService.formatTemplate(template, plan.member(), plan.getDueDate(), plan.anchor().label(), plan.getAmount());
+    }
+
+    /** About how many credits these steps' texts use together. */
+    public int creditsNeeded(List<Plan> plans) {
+        return plans.stream().mapToInt(plan -> TextCredits.needed(text(plan))).sum();
+    }
+
     /** Runs every step due today and records each on the member's account. */
     public synchronized RunResult run(LocalDate today) {
         return Store.withActivitySource("Automatic reminder sequence", () -> Store.asOneActivity(() -> runSteps(today)));
@@ -214,8 +232,7 @@ public class ReminderSequenceService {
                         notSent++;
                         continue;
                     }
-                    String template = ReminderStep.FRIENDLY.equals(plan.stage()) ? settings.getSmsTemplate() : settings.getSequenceFirmTemplate();
-                    String body = smsService.formatTemplate(template, member, plan.getDueDate(), plan.anchor().label(), plan.getAmount());
+                    String body = text(plan);
                     SmsService.SendOutcome sent = smsService.sendSequenceText(member, body);
                     last = sent;
                     if (!sent.sent()) {
@@ -233,8 +250,7 @@ public class ReminderSequenceService {
                         notSent++;
                         outcome += "; text not sent";
                     } else if (!member.isMuteReminders()) {
-                        String body = smsService.formatTemplate(settings.getSequenceNoticeTemplate(), member, plan.getDueDate(),
-                                plan.anchor().label(), plan.getAmount());
+                        String body = text(plan);
                         SmsService.SendOutcome sent = smsService.sendSequenceText(member, body);
                         last = sent;
                         if (sent.sent()) texts++;

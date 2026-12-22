@@ -62,6 +62,12 @@ jobs:
           Add-Content $env:GITHUB_ENV "VERSION=$version"
           Copy-Item "target/dues-manager-$version.jar" dist/
 
+      # Older versions kept the data in the program folder, and an update deletes that folder first. This makes the
+      # installer copy the data out before that happens.
+      - name: Make the installer protect existing data
+        shell: pwsh
+        run: packaging/protect-data-on-update.ps1 -OutputFolder jpackage-resources
+
       - name: Package .exe installer
         shell: pwsh
         run: |
@@ -72,6 +78,7 @@ jobs:
             --icon DuesDesk.ico `
             --win-menu --win-shortcut --win-per-user-install `
             --win-upgrade-uuid C616A48C-E221-4BA2-A02C-7835AABE05BC `
+            --resource-dir jpackage-resources `
             --dest installers
 
       # Portable copy: no installer, just a folder with DuesDesk.exe inside
@@ -98,6 +105,13 @@ jobs:
           taskkill /PID $app.Id /T /F
           Get-FileHash installers\*.exe, DuesDesk-portable.zip | Format-List
           Get-ChildItem installers, DuesDesk-portable.zip
+
+      # Installs the last version that kept data in the program folder, adds data, updates it, and compares every file.
+      - name: Check that an update keeps the data
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/test-windows-update.ps1 -Installer (Get-ChildItem installers\*.exe | Select-Object -First 1).FullName
 
       - name: Attach to release
         if: github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/')

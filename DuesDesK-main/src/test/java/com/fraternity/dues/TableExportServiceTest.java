@@ -82,7 +82,7 @@ class TableExportServiceTest {
 
     @Test
     void exportEndpointReturnsAPdfDownloadOrAClearError() throws Exception {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         DashboardController controller = new DashboardController(store, new SmsService(store));
 
         ResponseEntity<?> ok = controller.exportTablePdf(table(List.of(List.of("Grant Hayes", "$0.00", "Paid"))));
@@ -97,7 +97,7 @@ class TableExportServiceTest {
 
     @Test
     void chairBudgetingPageCarriesTheBudgetsFinanceToolsNoLongerDoes() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         ChairBudget budget = new ChairBudget("b1", "Rush", 500);
         when(store.getChairBudgets()).thenReturn(List.of(budget));
         when(store.getMembers()).thenReturn(List.of());

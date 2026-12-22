@@ -11,6 +11,12 @@ public class AppSettings {
     private int reminderDaysAfterDue = 1;
     private double ihqBillAmount = 0;
     private String ihqStartDate = "";
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private String ihqDueDate = "";
+    static final int DEFAULT_LOW_CREDITS = 20;
+    /** Warn when the texting service's credits drop to this many; 0 warns only when they run out. Null until it is changed. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Integer smsLowCredits;
     private String rentSmsTemplate = "Hey {name}, quick reminder from the house: you have ${balanceDue} of rent outstanding for {room}. Please get it paid soon. Thanks!";
     private String appearanceMode = "light";
     private java.util.Map<String, String> attentionSnoozes = new java.util.LinkedHashMap<>();
@@ -64,14 +70,20 @@ public class AppSettings {
     /** Alerts already shown, by key, with the date they were shown, so each appears once. */
     private java.util.Map<String, String> notificationsShown = new java.util.LinkedHashMap<>();
 
-    private java.util.List<String> dashboardStats = new java.util.ArrayList<>(
-            java.util.List.of("inflow", "balance", "pastdue", "rate", "ihq"));
+    static final java.util.List<String> DEFAULT_DASHBOARD_STATS =
+            java.util.List.of("inflow", "balance", "pastdue", "rate", "ihq", "ihq-monthly");
+    private java.util.List<String> dashboardStats = new java.util.ArrayList<>(DEFAULT_DASHBOARD_STATS);
 
     public AppSettings() {}
 
     public java.util.List<String> getDashboardStats() {
-        if (dashboardStats == null || dashboardStats.size() != 5) {
-            dashboardStats = new java.util.ArrayList<>(java.util.List.of("inflow", "balance", "pastdue", "rate", "ihq"));
+        int boxes = DEFAULT_DASHBOARD_STATS.size();
+        if (dashboardStats != null && dashboardStats.size() == boxes - 1) {
+            // Saved before the last box existed: the chosen stats stay where they are.
+            dashboardStats = new java.util.ArrayList<>(dashboardStats);
+            dashboardStats.add(DEFAULT_DASHBOARD_STATS.getLast());
+        } else if (dashboardStats == null || dashboardStats.size() != boxes) {
+            dashboardStats = new java.util.ArrayList<>(DEFAULT_DASHBOARD_STATS);
         }
         return dashboardStats;
     }
@@ -95,6 +107,11 @@ public class AppSettings {
     public void setSendTime(String sendTime) { this.sendTime = sendTime; }
     public double getIhqBillAmount() { return ihqBillAmount; }
     public void setIhqBillAmount(double ihqBillAmount) { this.ihqBillAmount = Money.cents(ihqBillAmount); }
+    public String getIhqDueDate() { return ihqDueDate == null ? "" : ihqDueDate; }
+    public void setIhqDueDate(String ihqDueDate) { this.ihqDueDate = ihqDueDate; }
+    public Integer getSmsLowCredits() { return smsLowCredits; }
+    public void setSmsLowCredits(Integer smsLowCredits) { this.smsLowCredits = smsLowCredits == null ? null : Math.max(0, Math.min(10_000, smsLowCredits)); }
+    public int lowCreditWarning() { return smsLowCredits == null ? DEFAULT_LOW_CREDITS : smsLowCredits; }
     public String getIhqStartDate() { return ihqStartDate; }
     public void setIhqStartDate(String ihqStartDate) { this.ihqStartDate = ihqStartDate; }
     public String getRentSmsTemplate() { return rentSmsTemplate; }

@@ -214,8 +214,11 @@
                         </div>
                     </td>
                     <td>
+                        <form class="mb-1" th:action="@{/reconciliation/{id}/other-income(id=${item.entry.id})}" method="post">
+                            <button type="submit" class="btn btn-sm btn-outline-secondary" title="Keep it as the chapter's money without crediting a member" data-loading-label="Saving…">Other income</button>
+                        </form>
                         <form th:action="@{/reconciliation/{id}/ignore(id=${item.entry.id})}" method="post"
-                              onsubmit="return confirm('Dismiss this transaction from the pending reconciliation list?');">
+                              onsubmit="return confirm('Dismiss this deposit? It is left out of Cash Flow and cash on hand, as if it never came in. If the money is the chapter\'s, choose Other income instead.');">
                             <button type="submit" class="btn btn-sm btn-outline-secondary" data-loading-label="Dismissing…">Dismiss</button>
                         </form>
                     </td>

@@ -17,6 +17,9 @@ public class Member {
     /** When this member was last texted for real (ISO date-time), or null. {@code lastTextedDate} is the display text. */
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String lastRemindedAt;
+    /** When they last texted back, as far as the treasurer noted it. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String lastReplyAt;
     private boolean muteReminders;
     private List<PaymentRecord> paymentHistory = new ArrayList<>();
     private List<ChargeRecord> charges = new ArrayList<>();
@@ -46,6 +49,21 @@ public class Member {
     /** When a past-due balance with no dated charge behind it was first seen (ISO date), so the sequence can time it. */
     private String pastDueSince;
 
+    /** Money the member has paid beyond what they owe. New charges use it up first. Never above 0 while they owe something. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    private double creditBalance;
+    /**
+     * Money marked as paid with no payment behind it: typed in, or worked out by an import before 1.2. It counts as dues
+     * collected, but not as cash, because nothing says when or how it came in. {@code paidUnlistedMonth} is "2026-12".
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    private double paidUnlisted;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String paidUnlistedMonth;
+    /** The Member ID GreekBill prints on its reports, so an import finds this member even when two people share a name. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private String greekBillId = "";
+
     public Member() {}
 
     public Member(String id, String name, String phoneNumber, double totalOwed, double pastDueBalance, double paidThisMonth, String status, String lastTextedDate, boolean muteReminders) {
@@ -72,15 +90,34 @@ public class Member {
     public void setPastDueBalance(double pastDueBalance) { this.pastDueBalance = Money.cents(pastDueBalance); }
     public double getPaidThisMonth() { return paidThisMonth; }
     public void setPaidThisMonth(double paidThisMonth) { this.paidThisMonth = Money.cents(paidThisMonth); }
+    public double getCreditBalance() { return creditBalance; }
+    public void setCreditBalance(double creditBalance) { this.creditBalance = Money.cents(creditBalance); }
+    public double getPaidUnlisted() { return paidUnlisted; }
+    public void setPaidUnlisted(double paidUnlisted) { this.paidUnlisted = Money.cents(paidUnlisted); }
+    public String getPaidUnlistedMonth() { return paidUnlistedMonth; }
+    public void setPaidUnlistedMonth(String paidUnlistedMonth) { this.paidUnlistedMonth = paidUnlistedMonth; }
+    public String getGreekBillId() { return greekBillId == null ? "" : greekBillId; }
+    public void setGreekBillId(String greekBillId) { this.greekBillId = greekBillId; }
+
+    /** Moves what the member owes by {@code amount}: a charge is above 0, a payment or discount below. Past 0 it becomes credit. */
+    void addToBalance(double amount) {
+        double net = Money.cents(totalOwed - creditBalance + amount);
+        setTotalOwed(Math.max(0, net));
+        setCreditBalance(Math.max(0, -net));
+        setPastDueBalance(Math.min(pastDueBalance, totalOwed));
+    }
+
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public String getLastTextedDate() { return lastTextedDate; }
     public void setLastTextedDate(String lastTextedDate) { this.lastTextedDate = lastTextedDate; }
+    public String getLastReplyAt() { return lastReplyAt; }
+    public void setLastReplyAt(String lastReplyAt) { this.lastReplyAt = lastReplyAt; }
     public String getLastRemindedAt() { return lastRemindedAt; }
     public void setLastRemindedAt(String lastRemindedAt) { this.lastRemindedAt = lastRemindedAt; }
     /** "Texted Dec 22", or the older display text ("Never", "Oct 20, 10:08 AM") when nothing newer is saved. */
     @com.fasterxml.jackson.annotation.JsonIgnore
-    public String getTextedLabel() { return TextQueueService.textedLabel(lastRemindedAt, lastTextedDate); }
+    public String getTextedLabel() { return TextQueueService.textedLabel(lastRemindedAt, lastReplyAt, lastTextedDate); }
     public boolean isMuteReminders() { return muteReminders; }
     public void setMuteReminders(boolean muteReminders) { this.muteReminders = muteReminders; }
     public List<PaymentRecord> getPaymentHistory() { return paymentHistory; }

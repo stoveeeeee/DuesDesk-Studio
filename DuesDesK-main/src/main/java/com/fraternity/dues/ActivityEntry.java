@@ -53,6 +53,10 @@ public class ActivityEntry {
         public void setRawAfter(String rawAfter) { this.rawAfter = rawAfter; }
     }
 
+    /** Part of a payment: {@code paid} went toward this charge or installment, and {@code pastDue} of it was late. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Allocation(String collection, String itemKey, double paid, double pastDue) {}
+
     private String id;
     private String batchId;
     /** ISO local date-time, e.g. 2026-10-25T14:03:11. */
@@ -81,6 +85,9 @@ public class ActivityEntry {
     private String itemJson;
     /** Balance fields of the owner that moved with this item (removals only), used to reverse them on undo. */
     private List<FieldChange> parentChanges = new ArrayList<>();
+    /** The charges and installments a payment or credit went toward, so an undo can take it back from exactly those. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private List<Allocation> allocations = new ArrayList<>();
     private String undoneAt;
     private String undoneBatchId;
 
@@ -136,6 +143,29 @@ public class ActivityEntry {
         return parentChanges;
     }
     public void setParentChanges(List<FieldChange> parentChanges) { this.parentChanges = parentChanges; }
+    public List<Allocation> getAllocations() { return allocations; }
+    public void setAllocations(List<Allocation> allocations) { this.allocations = allocations == null ? new ArrayList<>() : allocations; }
+
+    /** Notes that this payment changed {@code item}, a charge or installment. */
+    void addAllocation(ActivityEntry item) {
+        double paid = 0;
+        double pastDue = 0;
+        for (FieldChange change : item.getChanges()) {
+            double moved = number(change.getRawAfter()) - number(change.getRawBefore());
+            if ("paidAmount".equals(change.getField())) paid = moved;
+            else if ("pastDueAmount".equals(change.getField())) pastDue = -moved;
+        }
+        allocations.add(new Allocation(item.getCollection(), item.getItemKey(), Money.cents(paid), Money.cents(pastDue)));
+    }
+
+    private static double number(String raw) {
+        try {
+            return raw == null ? 0 : Double.parseDouble(raw);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     public String getUndoneAt() { return undoneAt; }
     public void setUndoneAt(String undoneAt) { this.undoneAt = undoneAt; }
     public String getUndoneBatchId() { return undoneBatchId; }

@@ -14,7 +14,7 @@ class RentControllerTest {
 
     @Test
     void settingsPageProvidesDispatchLog() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getSettings()).thenReturn(new AppSettings());
         when(store.getSmsLogs()).thenReturn(List.of(new SmsLog()));
         ExtendedModelMap model = new ExtendedModelMap();
@@ -25,7 +25,7 @@ class RentControllerTest {
 
     @Test
     void rentPageProvidesCommunicationsData() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         Resident muted = new Resident("1", "Muted", "+15550000001", "1A", 500, 0, 0);
         muted.setMuteReminders(true);
@@ -43,7 +43,7 @@ class RentControllerTest {
 
     @Test
     void addingRentChargesValidatesInputAndReportsHowManyResidentsWereCharged() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.addResidentCharges(List.of("r1", "r2"), "Utilities", 25, "")).thenReturn(2);
         RentController controller = new RentController(store, new SmsService(store));
         RedirectAttributesModelMap redirect = new RedirectAttributesModelMap();
@@ -58,7 +58,7 @@ class RentControllerTest {
 
     @Test
     void savingRentReminderTemplateReturnsToRentCommunications() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         when(store.getSettings()).thenReturn(settings);
         RentController controller = new RentController(store, new SmsService(store));
@@ -72,7 +72,7 @@ class RentControllerTest {
 
     @Test
     void houseAnnouncementReturnsToRentCommunicationsAfterDispatch() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         SmsService smsService = new SmsService(store) {
             @Override
             public synchronized int broadcastToResidents(String message) {

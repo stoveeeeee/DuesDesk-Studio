@@ -62,10 +62,19 @@ public class DashboardController {
         return Member.normalizeMembershipStatus(group);
     }
 
+    public String dashboard(int page, String sort, String group, Model model) {
+        return dashboard(page, sort, group, false, model);
+    }
+
+    /**
+     * {@code all} adds the rows from every other page of each roster, marked as beyond the page. The page asks for them
+     * the first time someone searches or filters, so that covers the whole roster.
+     */
     @GetMapping("/")
     public String dashboard(@RequestParam(name = "page", defaultValue = "1") int page,
                             @RequestParam(name = "sort", required = false) String sort,
-                            @RequestParam(name = "group", required = false) String group, Model model) {
+                            @RequestParam(name = "group", required = false) String group,
+                            @RequestParam(name = "all", defaultValue = "false") boolean all, Model model) {
         String rosterGroup = rosterGroup(group);
         // Automatic bills that have come due are recorded first, so the numbers and reminders below are current.
         store.processRecurringBills(LocalDate.now());
@@ -88,7 +97,8 @@ public class DashboardController {
         List<Member> members = groupMembers.subList(firstIndex, Math.min(firstIndex + pageSize, groupMembers.size()));
         // The page also carries each other roster's first page, so switching Members / Inactive / Alumni happens in
         // place without reloading. The chosen roster keeps the requested page.
-        List<Member> ledgerMembers = new ArrayList<>(members);
+        List<Member> ledgerMembers = new ArrayList<>(all ? groupMembers : members);
+        Set<String> beyondPage = new java.util.HashSet<>();
         Map<String, RosterPage> rosterPages = new LinkedHashMap<>();
         for (String status : Member.MEMBERSHIP_STATUSES) {
             List<Member> list = allMembers.stream().filter(member -> status.equals(member.getMembershipStatus())).toList();
@@ -96,7 +106,11 @@ public class DashboardController {
             int shownPage = status.equals(rosterGroup) ? currentPage : 1;
             int first = (shownPage - 1) * pageSize;
             int last = Math.min(first + pageSize, list.size());
-            if (!status.equals(rosterGroup)) ledgerMembers.addAll(list.subList(first, last));
+            if (!status.equals(rosterGroup)) ledgerMembers.addAll(all ? list : list.subList(first, last));
+            if (all) {
+                list.subList(0, first).forEach(member -> beyondPage.add(member.getId()));
+                list.subList(last, list.size()).forEach(member -> beyondPage.add(member.getId()));
+            }
             rosterPages.put(status, new RosterPage(status, shownPage, pages, list.size(), first + 1, last));
         }
         Map<String, List<PaymentMonth>> paymentHistoryByMember = new LinkedHashMap<>();
@@ -121,12 +135,11 @@ public class DashboardController {
             paymentHistoryByMember.put(member.getId(), monthlyHistory);
         }
 
-        double monthlyInflow = allMembers.stream().mapToDouble(Member::getPaidThisMonth).sum();
-        double totalOwed = allMembers.stream().mapToDouble(Member::getTotalOwed).sum();
+        double monthlyInflow = Finances.duesCollectedThisMonth(store);
+        double totalOwed = Finances.owed(allMembers);
         double totalPastDue = allMembers.stream().mapToDouble(Member::getPastDueBalance).sum();
 
-        double totalBilledPool = monthlyInflow + totalOwed;
-        double collectionRate = totalBilledPool > 0 ? (monthlyInflow / totalBilledPool) * 100.0 : 100.0;
+        double collectionRate = Finances.collectionRate(allMembers);
 
         long paidCount = allMembers.stream().filter(m -> "Paid in Full".equalsIgnoreCase(m.getStatus())).count();
         long planCount = allMembers.stream().filter(m -> "Payment Plan".equalsIgnoreCase(m.getStatus())).count();
@@ -145,6 +158,7 @@ public class DashboardController {
         model.addAttribute("rosterGroups", groupCounts);
         model.addAttribute("rosterPages", rosterPages);
         model.addAttribute("ledgerMembers", ledgerMembers);
+        model.addAttribute("beyondPage", beyondPage);
         model.addAttribute("hasPreviousPage", currentPage > 1);
         model.addAttribute("hasNextPage", currentPage < totalPages);
         model.addAttribute("paymentHistoryByMember", paymentHistoryByMember);
@@ -162,6 +176,7 @@ public class DashboardController {
         model.addAttribute("smsLogs", store.getSmsLogs());
         model.addAttribute("smsRemainingToday", store.getSmsRemainingToday());
         model.addAttribute("liveSmsEnabled", smsService.isLiveConfigured());
+        model.addAttribute("smsCredits", smsService.credits());
         List<SmsService.ReminderCandidate> reminderPreview = smsService.reminderPreview();
         model.addAttribute("reminderPreview", reminderPreview);
         model.addAttribute("reminderPreviewTotal", reminderPreview.stream()
@@ -169,9 +184,7 @@ public class DashboardController {
         model.addAttribute("reminderDaysBeforeDue", store.getSettings().getReminderDaysBeforeDue());
         model.addAttribute("reminderDaysAfterDue", store.getSettings().getReminderDaysAfterDue());
 
-        AppSettings settings = store.getSettings();
-        SpendingAdvisor.IhqProgress ihqProgress = SpendingAdvisor.ihqProgress(allMembers,
-                settings.getIhqBillAmount(), settings.getIhqStartDate());
+        SpendingAdvisor.IhqProgress ihqProgress = Finances.ihqProgress(store);
         model.addAttribute("ihq", ihqProgress);
         model.addAttribute("duesSummary", duesSummary(allMembers, ihqProgress, LocalDate.now()));
         model.addAttribute("monthlyInflow", monthlyInflow);
@@ -213,13 +226,12 @@ public class DashboardController {
      * collection rate (same formula as the dashboard box), IHQ progress, and every past-due member.
      */
     String duesSummary(List<Member> members, SpendingAdvisor.IhqProgress ihq, LocalDate today) {
-        double collected = Money.cents(members.stream().mapToDouble(Member::getPaidThisMonth).sum());
-        double outstanding = Money.cents(members.stream().mapToDouble(Member::getTotalOwed).sum());
+        double collected = Finances.duesCollectedThisMonth(store);
+        double outstanding = Finances.owed(members);
         long owing = members.stream().filter(member -> Money.positive(member.getTotalOwed())).count();
         List<Member> pastDue = members.stream().filter(member -> Money.positive(member.getPastDueBalance()))
                 .sorted(java.util.Comparator.comparingDouble(Member::getPastDueBalance).reversed()).toList();
         double pastDueTotal = Money.cents(pastDue.stream().mapToDouble(Member::getPastDueBalance).sum());
-        double pool = collected + outstanding;
         StringBuilder text = new StringBuilder("DuesDesk dues summary (")
                 .append(today.format(DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US))).append(")\n")
                 .append("Collected this month: ").append(money(collected)).append('\n')
@@ -227,7 +239,7 @@ public class DashboardController {
                 .append(owing == 1 ? " member\n" : " members\n")
                 .append("Past due: ").append(money(pastDueTotal)).append(" from ").append(pastDue.size())
                 .append(pastDue.size() == 1 ? " member\n" : " members\n")
-                .append("Collection rate: ").append(percent(pool > 0 ? collected / pool * 100 : 100)).append('\n');
+                .append("Collection rate: ").append(percent(Finances.collectionRate(members))).append('\n');
         if (ihq.bill() > 0) {
             text.append("IHQ bill: ").append(money(ihq.paidOff())).append(" of ").append(money(ihq.bill()))
                     .append(" paid (").append(percent(ihq.percent())).append(")\n");
@@ -253,9 +265,7 @@ public class DashboardController {
         }
         populateNumbers(expense, purpose, urgency, model);
         if (expenseParseError != null) {
-            model.addAttribute("expenseInput", expenseInput);
             model.addAttribute("expenseError", expenseParseError);
-            model.asMap().remove("advice");
         }
         return "numbers";
     }
@@ -267,33 +277,19 @@ public class DashboardController {
                 new FinancialOverviewService(store).snapshot(today);
         model.addAttribute("financialSnapshot", financialSnapshot);
         List<Member> members = store.getMembers();
-        double recordedPayments = members.stream()
-                .filter(member -> member.getPaymentHistory() != null)
-                .flatMap(member -> member.getPaymentHistory().stream())
-                .mapToDouble(PaymentRecord::getAmount)
-                .sum();
-        double outstanding = members.stream().mapToDouble(Member::getTotalOwed).sum();
-        double pastDue = members.stream().mapToDouble(Member::getPastDueBalance).sum();
-        double recordedCollectionRate = recordedPayments + outstanding > 0
-                ? recordedPayments / (recordedPayments + outstanding) * 100
-                : 0;
         model.addAttribute("metricGroups", metricGroups(members));
-        model.addAttribute("expensePurpose", purpose);
-        model.addAttribute("expenseUrgency", urgency);
         if (expense != null) {
-            AppSettings settings = store.getSettings();
-            double ihqRemaining = settings == null ? 0 : SpendingAdvisor.ihqProgress(members,
-                    settings.getIhqBillAmount(), settings.getIhqStartDate()).remaining();
-            model.addAttribute("expense", expense);
-            if (Double.isFinite(expense) && expense > 0) {
+            if (Money.allowed(expense) && expense > 0) {
                 if (purpose.isBlank() || purpose.length() > 160) {
                     model.addAttribute("expenseError", "Describe the purchase in 1 to 160 characters.");
-                } else if (!Set.of("routine", "soon", "urgent", "emergency").contains(urgency)) {
-                    model.addAttribute("expenseError", "Choose a valid urgency level.");
                 } else {
-                    model.addAttribute("advice", SpendingAdvisor.evaluate(expense,
-                            SpendingAdvisor.averageMonthlyIncome(members), recordedCollectionRate, pastDue,
-                            ihqRemaining, financialSnapshot.spendableCash(), purpose.trim(), urgency));
+                    model.addAttribute("advisorQuestion", "Can we spend " + FinancialSnapshotService.money(expense) + " on " + purpose.trim() + "?"
+                            + switch (urgency) {
+                                case "soon" -> " We need it soon.";
+                                case "urgent" -> " It's urgent.";
+                                case "emergency" -> " It's an emergency.";
+                                default -> "";
+                            });
                 }
             } else {
                 model.addAttribute("expenseError", "Enter an expense amount greater than zero.");
@@ -360,8 +356,9 @@ public class DashboardController {
     @PostMapping("/ihq-bill")
     public synchronized String updateIhqBill(@RequestParam double amount,
                                              @RequestParam(defaultValue = "") String startDate,
+                                             @RequestParam(defaultValue = "") String dueDate,
                                              RedirectAttributes redirect) {
-        if (!Double.isFinite(amount) || amount < 0) {
+        if (!Money.allowed(amount) || amount < 0) {
             redirect.addFlashAttribute("toast", "Enter an IHQ bill amount of zero or more.");
             return "redirect:/";
         }
@@ -373,10 +370,24 @@ public class DashboardController {
                 return "redirect:/";
             }
         }
+        if (!dueDate.isBlank()) {
+            try {
+                if (!startDate.isBlank() && LocalDate.parse(dueDate).isBefore(LocalDate.parse(startDate))) {
+                    redirect.addFlashAttribute("toast", "The IHQ due date must be on or after the semester start date.");
+                    return "redirect:/";
+                }
+                LocalDate.parse(dueDate);
+            } catch (DateTimeParseException e) {
+                redirect.addFlashAttribute("toast", "Choose a valid IHQ due date.");
+                return "redirect:/";
+            }
+        }
         synchronized (store) {
-            store.getSettings().setIhqBillAmount(amount);
-            store.getSettings().setIhqStartDate(startDate);
-            store.save();
+            store.change(store.getSettings(), () -> {
+                store.getSettings().setIhqBillAmount(amount);
+                store.getSettings().setIhqStartDate(startDate);
+                store.getSettings().setIhqDueDate(dueDate);
+            });
         }
         redirect.addFlashAttribute("toast", "IHQ semester bill updated.");
         return "redirect:/";
@@ -663,8 +674,7 @@ public class DashboardController {
         synchronized (store) {
             Map<String, String> snoozes = new LinkedHashMap<>(store.getSettings().getAttentionSnoozes());
             snoozes.put(memberId, LocalDate.now().plusDays(days).toString());
-            store.getSettings().setAttentionSnoozes(snoozes);
-            store.save();
+            store.change(store.getSettings(), () -> store.getSettings().setAttentionSnoozes(snoozes));
         }
         redirect.addFlashAttribute("toast", "Account attention hidden for " + days + " days.");
         return "redirect:/";
@@ -688,6 +698,15 @@ public class DashboardController {
                 : rememberAlias && payer != null && !payer.isBlank() && !normalizeName(payer).equals(normalizeName(memberName))
                     ? "Transaction matched and payment recorded. \"" + payer.trim() + "\" will be suggested for " + memberName + " from now on."
                     : "Transaction matched and payment recorded.");
+        return "redirect:/numbers/flow";
+    }
+
+    /** The deposit isn't dues: keep it as other money in. */
+    @PostMapping("/reconciliation/{id}/other-income")
+    public synchronized String keepAsOtherIncome(@PathVariable String id, RedirectAttributes redirect) {
+        redirect.addFlashAttribute("toast", store.keepAsOtherIncome(id)
+                ? "Kept as other income. It counts in Cash Flow and cash on hand, not as dues."
+                : "That transaction was already handled.");
         return "redirect:/numbers/flow";
     }
 
@@ -756,7 +775,8 @@ public class DashboardController {
     }
 
     @GetMapping("/upload-docs")
-    public String uploadDocs() {
+    public String uploadDocs(Model model) {
+        model.addAttribute("lastImport", store.lastGreekBillImport().orElse(null));
         return "upload";
     }
 
@@ -777,9 +797,11 @@ public class DashboardController {
                     + (r[2] > 0 ? ", " + r[2] + " skipped (transfers/incomplete)" : "") + ".");
         } catch (IllegalArgumentException e) {
             redirect.addFlashAttribute("toast", "Venmo import failed: " + e.getMessage());
+            redirect.addFlashAttribute("toastTone", "warning");
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("Venmo import failed", e);
             redirect.addFlashAttribute("toast", "Venmo import failed. Check the file and application log, then try again.");
+            redirect.addFlashAttribute("toastTone", "warning");
         }
         return "redirect:/upload-docs";
     }
@@ -801,9 +823,11 @@ public class DashboardController {
                     + ". Review incoming transactions in Cash Flow before matching them.");
         } catch (IllegalArgumentException e) {
             redirect.addFlashAttribute("toast", "Bank CSV import failed: " + e.getMessage());
+            redirect.addFlashAttribute("toastTone", "warning");
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("Bank CSV import failed", e);
             redirect.addFlashAttribute("toast", "Bank CSV import failed. Check the format and application log.");
+            redirect.addFlashAttribute("toastTone", "warning");
         }
         return "redirect:/upload-docs";
     }
@@ -837,9 +861,7 @@ public class DashboardController {
         Map<LocalDate, List<PaymentPlans.Entry>> planEntries = PaymentPlans.calendar(store.getMembers(), selectedMonth, LocalDate.now());
 
         Map<LocalDate, List<CalendarPayment>> paymentsByDate = new LinkedHashMap<>();
-        List<Member> paymentHistoryMembers = new ArrayList<>(store.getMembers());
-        paymentHistoryMembers.addAll(store.getArchivedMembers()); // history survives a semester rollover
-        for (Member member : paymentHistoryMembers) {
+        for (Member member : store.getMembersIncludingArchived()) { // history survives a semester rollover
             if (member.getPaymentHistory() == null) continue;
             for (PaymentRecord payment : member.getPaymentHistory()) {
                 if (payment.getDate() == null || payment.getDate().length() < 10) continue;
@@ -859,7 +881,7 @@ public class DashboardController {
         }
 
         for (FlowEntry entry : store.getFlowEntries()) {
-            if ("RECONCILED".equals(entry.getReconciliationStatus())) continue;
+            if (!Finances.countsAsCash(entry)) continue;
             if (entry.getDate() == null || entry.getDate().length() < 10) continue;
             try {
                 LocalDate entryDate = LocalDate.parse(entry.getDate().substring(0, 10));
@@ -953,22 +975,16 @@ public class DashboardController {
     }
 
     private List<MetricGroup> metricGroups(List<Member> members) {
-        double recordedPayments = members.stream()
-                .filter(member -> member.getPaymentHistory() != null)
-                .flatMap(member -> member.getPaymentHistory().stream())
-                .mapToDouble(PaymentRecord::getAmount)
-                .sum();
-        double outstanding = members.stream().mapToDouble(Member::getTotalOwed).sum();
+        double recordedPayments = Finances.duesCollected(members);
+        double outstanding = Finances.owed(members);
         double pastDue = members.stream().mapToDouble(Member::getPastDueBalance).sum();
         long activeMembers = members.size();
-        double recordedCollectionRate = recordedPayments + outstanding > 0
-                ? recordedPayments / (recordedPayments + outstanding) * 100
-                : 0;
+        double recordedCollectionRate = Finances.collectionRate(members);
         double delinquencyRate = recordedPayments + outstanding > 0
                 ? pastDue / (recordedPayments + outstanding) * 100
                 : 0;
         double averageDues = activeMembers > 0 ? recordedPayments / activeMembers : 0;
-        double monthlyInflow = members.stream().mapToDouble(Member::getPaidThisMonth).sum();
+        double monthlyInflow = Finances.duesCollectedThisMonth(store);
         double collectionVelocity = monthlyInflow / LocalDate.now().getDayOfMonth();
 
         PaymentPlans.Projection plans = PaymentPlans.projection(members, LocalDate.now());
@@ -987,9 +1003,9 @@ public class DashboardController {
                         metric("Cumulative Realization Curve (% by Week n)", "—", "Share of term dues collected by each week; term-level history is not tracked yet.")
                 )),
                 new MetricGroup("Collection Health & Delinquency", List.of(
-                        metric("Net Collection Rate", percent(recordedCollectionRate), "Recorded payment history ÷ (recorded payment history + current outstanding balance); target 92%–98%. Historical payment records may be incomplete."),
+                        metric("Net Collection Rate", percent(recordedCollectionRate), "Dues collected from the current roster ÷ (dues collected + what the roster still owes); target 92%–98%."),
                         metric("On-Time Payment Rate", "—", "Invoices paid on or before their due date; invoice due dates are not tracked yet."),
-                        metric("Delinquency / Default Rate", percent(delinquencyRate), money(pastDue) + " past due out of recorded collections plus current outstanding; historical payment records may be incomplete."),
+                        metric("Delinquency / Default Rate", percent(delinquencyRate), money(pastDue) + " past due ÷ (dues collected + what the roster still owes)."),
                         metric("AR Aging Buckets", "—", "Current, 1–30, 31–60, and 61–90+ days past due; charge due dates are needed to age balances."),
                         metric("Days Sales Outstanding (DSO)", "—", "Average days from invoice issue to payment; invoice dates are not tracked yet."),
                         metric("Payment Plan Compliance Rate", anyPlans ? percent(plans.onTrackPlans() * 100.0 / plans.activePlans()) : "—",
@@ -1016,27 +1032,26 @@ public class DashboardController {
     public record DashStat(String key, String group, String name, String value, String sub,
                            Double progress, String icon, String tone) {}
 
-    private static final List<String> DEFAULT_DASH_STATS = List.of("inflow", "balance", "pastdue", "rate", "ihq");
+    private static final List<String> DEFAULT_DASH_STATS = AppSettings.DEFAULT_DASHBOARD_STATS;
 
     private static String slug(String name) {
         return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
     }
 
     private List<DashStat> dashStatCatalog(List<Member> all, AppSettings settings) {
-        double inflow = all.stream().mapToDouble(Member::getPaidThisMonth).sum();
-        double owed = all.stream().mapToDouble(Member::getTotalOwed).sum();
+        double inflow = Finances.duesCollectedThisMonth(store);
+        double owed = Finances.owed(all);
         double pastDue = all.stream().mapToDouble(Member::getPastDueBalance).sum();
-        double pool = inflow + owed;
-        double rate = pool > 0 ? inflow / pool * 100.0 : 100.0;
+        double rate = Finances.collectionRate(all);
         long paid = all.stream().filter(m -> "Paid in Full".equalsIgnoreCase(m.getStatus())).count();
         long plan = all.stream().filter(m -> "Payment Plan".equalsIgnoreCase(m.getStatus())).count();
         long late = all.stream().filter(m -> "Delinquent".equalsIgnoreCase(m.getStatus())).count();
-        SpendingAdvisor.IhqProgress ihq = SpendingAdvisor.ihqProgress(all, settings.getIhqBillAmount(), settings.getIhqStartDate());
+        SpendingAdvisor.IhqProgress ihq = Finances.ihqProgress(store);
 
         List<DashStat> catalog = new ArrayList<>();
         String g = "Dues Overview";
-        catalog.add(new DashStat("inflow", g, "Monthly Cash Inflow", money(inflow), "Collected payments this month", null, "bi-arrow-down-left-circle", "emerald"));
-        catalog.add(new DashStat("balance", g, "Total Semester Balance", money(owed), "Outstanding across active plans", null, "bi-wallet2", "blue"));
+        catalog.add(new DashStat("inflow", g, "Monthly Cash Inflow", money(inflow), "Dues paid since " + LocalDate.now().withDayOfMonth(1).format(DateTimeFormatter.ofPattern("MMMM d", java.util.Locale.US)), null, "bi-arrow-down-left-circle", "emerald"));
+        catalog.add(new DashStat("balance", g, "Total Semester Balance", money(owed), Money.positive(Finances.credit(all)) ? "Before " + money(Finances.credit(all)) + " held as credit" : "Everything the roster still owes", null, "bi-wallet2", "blue"));
         catalog.add(new DashStat("pastdue", g, "Actively Past Due", money(pastDue), late + " delinquent members", null, "bi-exclamation-triangle", "rose"));
         catalog.add(new DashStat("rate", g, "Collection Rate", percent(rate), paid + " Paid · " + plan + " Plan · " + late + " Late",
                 Math.max(0, Math.min(100, rate)), "bi-pie-chart", "slate"));
@@ -1044,6 +1059,7 @@ public class DashboardController {
                 ihq.bill() > 0 ? percent(ihq.percent()) : "—",
                 ihq.bill() > 0 ? money(ihq.paidOff()) + " of " + money(ihq.bill()) : "Set the semester bill to start tracking",
                 ihq.bill() > 0 ? ihq.percent() : null, "bi-pencil", "blue"));
+        catalog.add(ihqSavingsStat(g, ihq, SpendingAdvisor.ihqSavings(ihq, settings.getIhqDueDate(), LocalDate.now())));
         catalog.add(new DashStat("member-count", g, "Members on Roster", Long.toString(all.size()),
                 "Current roster size", null, "bi-people", "slate"));
         // Inactive and Alumni dues are tracked apart from active Members: for each, the collection rate (the same
@@ -1052,8 +1068,7 @@ public class DashboardController {
             List<Member> people = all.stream().filter(m -> roster.equals(m.getMembershipStatus())).toList();
             double groupInflow = people.stream().mapToDouble(Member::getPaidThisMonth).sum();
             double groupOwed = people.stream().mapToDouble(Member::getTotalOwed).sum();
-            double groupPool = groupInflow + groupOwed;
-            double groupRate = groupPool > 0 ? groupInflow / groupPool * 100.0 : 100.0;
+            double groupRate = Finances.collectionRate(people);
             long owing = people.stream().filter(m -> Money.positive(m.getTotalOwed())).count();
             String key = roster.toLowerCase(java.util.Locale.ROOT);
             String noun = Member.ALUMNI.equals(roster) ? "alumni" : "inactive members";
@@ -1075,6 +1090,26 @@ public class DashboardController {
         return catalog;
     }
 
+    private DashStat ihqSavingsStat(String group, SpendingAdvisor.IhqProgress ihq, SpendingAdvisor.IhqSavings savings) {
+        String value = money(savings.monthly());
+        String sub;
+        if (!(ihq.bill() > 0)) {
+            value = "—";
+            sub = "Set the semester bill and its due date";
+        } else if (!Money.positive(savings.remaining())) {
+            sub = "Dues collected already cover the bill";
+        } else if (savings.due() == null) {
+            value = "—";
+            sub = "Add the bill's due date to see an amount";
+        } else {
+            String due = PaymentPlans.shortDate(savings.due(), LocalDate.now());
+            sub = savings.months() == 0 ? "Was due " + due + ". This much is still to be covered"
+                    : savings.months() == 1 ? "To have the rest of the bill by " + due
+                    : "For " + savings.months() + " months. " + money(savings.remaining()) + " still to cover by " + due;
+        }
+        return new DashStat("ihq-monthly", group, "Set Aside Monthly for IHQ", value, sub, null, "bi-piggy-bank", "blue");
+    }
+
     @PostMapping("/dashboard-stats")
     public synchronized String updateDashboardStat(@RequestParam int slot, @RequestParam String stat,
                                                    RedirectAttributes redirect) {
@@ -1088,8 +1123,7 @@ public class DashboardController {
             List<String> keys = new ArrayList<>(settings.getDashboardStats());
             while (keys.size() < DEFAULT_DASH_STATS.size()) keys.add(DEFAULT_DASH_STATS.get(keys.size()));
             keys.set(slot, stat);
-            settings.setDashboardStats(keys);
-            store.save();
+            store.change(settings, () -> settings.setDashboardStats(keys));
         }
         return "redirect:/";
     }
@@ -1273,8 +1307,7 @@ public class DashboardController {
     public synchronized String toggleMute(@PathVariable String id, RedirectAttributes redirect) {
         synchronized (store) {
             store.findMemberById(id).ifPresent(member -> {
-                member.setMuteReminders(!member.isMuteReminders());
-                store.save();
+                store.change(member, () -> member.setMuteReminders(!member.isMuteReminders()));
                 String state = member.isMuteReminders() ? "Muted" : "Unmuted";
                 redirect.addFlashAttribute("toast", state + " auto-reminders for " + member.getName());
             });
@@ -1301,8 +1334,7 @@ public class DashboardController {
             return org.springframework.http.ResponseEntity.badRequest().build();
         }
         synchronized (store) {
-            store.getSettings().setAppearanceMode(appearanceMode);
-            store.save();
+            store.change(store.getSettings(), () -> store.getSettings().setAppearanceMode(appearanceMode));
         }
         return org.springframework.http.ResponseEntity.noContent().build();
     }
@@ -1347,24 +1379,25 @@ public class DashboardController {
         }
         synchronized (store) {
             AppSettings s = store.getSettings();
-            s.setSmsTemplate(smsTemplate);
-            s.setAutoSendEnabled(autoSendEnabled);
-            if (frequency != null && !frequency.isBlank()) s.setFrequency(frequency);
-            if (dayOfWeek != null && !dayOfWeek.isBlank()) s.setDayOfWeek(dayOfWeek);
-            s.setSendTime(sendTime);
-            s.setReminderDaysBeforeDue(reminderDaysBeforeDue);
-            s.setReminderDaysAfterDue(afterDue);
-            // Unticked checkboxes send nothing, so the sequence form says it is the sequence form.
-            if (sequenceForm || sequenceFriendlyEnabled != null) s.setSequenceFriendlyEnabled(Boolean.TRUE.equals(sequenceFriendlyEnabled));
-            if (sequenceForm || sequenceFirmEnabled != null) s.setSequenceFirmEnabled(Boolean.TRUE.equals(sequenceFirmEnabled));
-            if (sequenceForm || sequenceNoticeEnabled != null) s.setSequenceNoticeEnabled(Boolean.TRUE.equals(sequenceNoticeEnabled));
-            if (sequenceForm || sequenceReviewEnabled != null) s.setSequenceReviewEnabled(Boolean.TRUE.equals(sequenceReviewEnabled));
-            s.setSequenceFirmDays(firmDays);
-            s.setSequenceNoticeDays(noticeDays);
-            s.setSequenceReviewDays(reviewDays);
-            if (sequenceFirmTemplate != null && !sequenceFirmTemplate.isBlank()) s.setSequenceFirmTemplate(sequenceFirmTemplate);
-            if (sequenceNoticeTemplate != null && !sequenceNoticeTemplate.isBlank()) s.setSequenceNoticeTemplate(sequenceNoticeTemplate);
-            store.save();
+            store.change(s, () -> {
+                s.setSmsTemplate(smsTemplate);
+                s.setAutoSendEnabled(autoSendEnabled);
+                if (frequency != null && !frequency.isBlank()) s.setFrequency(frequency);
+                if (dayOfWeek != null && !dayOfWeek.isBlank()) s.setDayOfWeek(dayOfWeek);
+                s.setSendTime(sendTime);
+                s.setReminderDaysBeforeDue(reminderDaysBeforeDue);
+                s.setReminderDaysAfterDue(afterDue);
+                // Unticked checkboxes send nothing, so the sequence form says it is the sequence form.
+                if (sequenceForm || sequenceFriendlyEnabled != null) s.setSequenceFriendlyEnabled(Boolean.TRUE.equals(sequenceFriendlyEnabled));
+                if (sequenceForm || sequenceFirmEnabled != null) s.setSequenceFirmEnabled(Boolean.TRUE.equals(sequenceFirmEnabled));
+                if (sequenceForm || sequenceNoticeEnabled != null) s.setSequenceNoticeEnabled(Boolean.TRUE.equals(sequenceNoticeEnabled));
+                if (sequenceForm || sequenceReviewEnabled != null) s.setSequenceReviewEnabled(Boolean.TRUE.equals(sequenceReviewEnabled));
+                s.setSequenceFirmDays(firmDays);
+                s.setSequenceNoticeDays(noticeDays);
+                s.setSequenceReviewDays(reviewDays);
+                if (sequenceFirmTemplate != null && !sequenceFirmTemplate.isBlank()) s.setSequenceFirmTemplate(sequenceFirmTemplate);
+                if (sequenceNoticeTemplate != null && !sequenceNoticeTemplate.isBlank()) s.setSequenceNoticeTemplate(sequenceNoticeTemplate);
+            });
         }
         redirect.addFlashAttribute("toast", "Reminder sequence settings saved.");
         return "redirect:/#smsReminders";
@@ -1393,10 +1426,10 @@ public class DashboardController {
                 || cloudBackupFolder.length() > 1000 || cloudBackupRetentionDays < 1
                 || cloudBackupRetentionDays > 365 || lateFeeGraceDays < 0 || lateFeeGraceDays > 365
                 || !Set.of("FIXED", "PERCENT").contains(lateFeeType)
-                || !Double.isFinite(lateFeeAmount) || lateFeeAmount < 0
+                || !Money.allowed(lateFeeAmount) || lateFeeAmount < 0
                 || ("PERCENT".equals(lateFeeType) && lateFeeAmount > 100)
-                || !Double.isFinite(socialClearanceTolerance) || socialClearanceTolerance < 0
-                || socialClearanceTolerance > 100_000 || !Double.isFinite(openingCashBalance)
+                || !Money.allowed(socialClearanceTolerance) || socialClearanceTolerance < 0
+                || socialClearanceTolerance > 100_000 || !Money.allowed(openingCashBalance)
                 || openingCashBalance < 0 || upcomingBills.length() > 4000
                 || !validUpcomingBills(upcomingBills)) {
             redirect.addFlashAttribute("toast", "Check backup folder, late-fee, clearance, cash, and upcoming bill settings.");
@@ -1404,19 +1437,20 @@ public class DashboardController {
         }
         synchronized (store) {
             AppSettings settings = store.getSettings();
-            settings.setCloudBackupEnabled(cloudBackupEnabled);
-            settings.setCloudBackupFolder(cloudBackupFolder.trim());
-            settings.setCloudBackupRetentionDays(cloudBackupRetentionDays);
-            settings.setLateFeesEnabled(lateFeesEnabled);
-            settings.setLateFeeGraceDays(lateFeeGraceDays);
-            settings.setLateFeeType(lateFeeType);
-            settings.setLateFeeAmount(lateFeeAmount);
-            settings.setSocialClearanceTolerance(socialClearanceTolerance);
-            settings.setSocialClearanceDuesOnly(socialClearanceDuesOnly);
-            settings.setOpeningCashBalance(openingCashBalance);
-            settings.setUpcomingBills(upcomingBills.trim());
-            if (chapterName != null) settings.setChapterName(chapterName.trim());
-            store.save();
+            store.change(settings, () -> {
+                settings.setCloudBackupEnabled(cloudBackupEnabled);
+                settings.setCloudBackupFolder(cloudBackupFolder.trim());
+                settings.setCloudBackupRetentionDays(cloudBackupRetentionDays);
+                settings.setLateFeesEnabled(lateFeesEnabled);
+                settings.setLateFeeGraceDays(lateFeeGraceDays);
+                settings.setLateFeeType(lateFeeType);
+                settings.setLateFeeAmount(lateFeeAmount);
+                settings.setSocialClearanceTolerance(socialClearanceTolerance);
+                settings.setSocialClearanceDuesOnly(socialClearanceDuesOnly);
+                settings.setOpeningCashBalance(openingCashBalance);
+                settings.setUpcomingBills(upcomingBills.trim());
+                if (chapterName != null) settings.setChapterName(chapterName.trim());
+            });
         }
         redirect.addFlashAttribute("toast", "Treasury settings saved.");
         return "redirect:/settings";
@@ -1429,7 +1463,7 @@ public class DashboardController {
             try {
                 LocalDate.parse(fields[1].trim());
                 double amount = Double.parseDouble(fields[2].trim());
-                if (!Double.isFinite(amount) || amount < 0) return false;
+                if (!Money.allowed(amount) || amount < 0) return false;
             } catch (RuntimeException e) {
                 return false;
             }
@@ -1587,8 +1621,7 @@ public class DashboardController {
             return "redirect:/";
         }
         store.findMemberById(id).ifPresentOrElse(member -> {
-            member.setClearedUntilDate(until.toString());
-            store.save();
+            store.change(member, () -> member.setClearedUntilDate(until.toString()));
             redirect.addFlashAttribute("toast", "Manual social clearance saved through " + until + ".");
         }, () -> redirect.addFlashAttribute("toast", "Member not found."));
         return "redirect:/";
@@ -1733,7 +1766,7 @@ public class DashboardController {
         try {
             LocalDate.parse(date);
             if (description == null || description.isBlank() || description.length() > 200
-                    || !Double.isFinite(amount) || amount <= 0) {
+                    || !Money.allowed(amount) || amount <= 0) {
                 throw new IllegalArgumentException("Enter a description and a valid amount.");
             }
             receiptName = receipt == null || receipt.isEmpty() ? null : store.saveReceipt(receipt);
@@ -1824,7 +1857,7 @@ public class DashboardController {
             } catch (DateTimeParseException | NumberFormatException e) {
                 amount = -1;
             }
-            if (description.isEmpty() || description.length() > 200 || !Double.isFinite(amount) || amount <= 0) {
+            if (description.isEmpty() || description.length() > 200 || !Money.allowed(amount) || amount <= 0) {
                 redirect.addFlashAttribute("toast", "Charge " + (i + 1) + ": enter a date, a description and an amount greater than zero. Nothing was saved.");
                 return back;
             }
@@ -1922,28 +1955,6 @@ public class DashboardController {
         return safe.replaceAll("^-|-$", "");
     }
 
-    @PostMapping("/upload-csv")
-    public synchronized String uploadCsv(@RequestParam("file") MultipartFile file, RedirectAttributes redirect) {
-        if (file.isEmpty()) {
-            redirect.addFlashAttribute("toast", "Please select a valid CSV file to upload.");
-            return "redirect:/upload-docs";
-        }
-        if (file.getSize() > 5L * 1024 * 1024) {
-            redirect.addFlashAttribute("toast", "CSV uploads are limited to 5 MB.");
-            return "redirect:/upload-docs";
-        }
-        try {
-            int count = store.importCsv(file);
-            redirect.addFlashAttribute("toast", "Successfully imported/updated " + count + " members from GreekBill CSV!");
-        } catch (IllegalArgumentException e) {
-            redirect.addFlashAttribute("toast", "CSV import failed: " + e.getMessage());
-        } catch (Exception e) {
-            org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("CSV import failed", e);
-            redirect.addFlashAttribute("toast", "CSV import failed. Check the file format and application log, then try again.");
-        }
-        return "redirect:/upload-docs";
-    }
-
     @PostMapping("/add-member")
     public synchronized String addMember(@RequestParam String name,
                             @RequestParam String phoneNumber,
@@ -1952,9 +1963,9 @@ public class DashboardController {
                             @RequestParam double paidThisMonth,
                             @RequestParam(defaultValue = "") String email,
                             RedirectAttributes redirect) {
-        if (name.isBlank() || name.length() > 120 || phoneNumber.isBlank() || phoneNumber.length() > 40
-                || !Double.isFinite(totalOwed)
-                || !Double.isFinite(pastDueBalance) || !Double.isFinite(paidThisMonth)
+        if (name.isBlank() || name.length() > 120 || phoneNumber.length() > 40
+                || !Money.allowed(totalOwed)
+                || !Money.allowed(pastDueBalance) || !Money.allowed(paidThisMonth)
                 || totalOwed < 0 || pastDueBalance < 0 || pastDueBalance > totalOwed || paidThisMonth < 0) {
             redirect.addFlashAttribute("toast", "Enter valid member details and non-negative balances (past due cannot exceed total owed).");
             return "redirect:/";
@@ -1966,8 +1977,9 @@ public class DashboardController {
         String status = store.determineStatus(totalOwed, pastDueBalance);
         Member added = new Member(
                 UUID.randomUUID().toString(),
-                name.trim(), phoneNumber.trim(), totalOwed, pastDueBalance, paidThisMonth, status, "Never", false);
+                name.trim(), phoneNumber.trim(), totalOwed, pastDueBalance, 0, status, "Never", false);
         added.setEmail(email.trim());
+        if (Money.positive(paidThisMonth)) added.getPaymentHistory().add(Store.paymentOnProfile(paidThisMonth, LocalDate.now()));
         store.addMember(added);
         redirect.addFlashAttribute("toast", "Added " + name + " to roster.");
         return "redirect:/";
@@ -2001,9 +2013,9 @@ public class DashboardController {
             redirect.addFlashAttribute("toast", "Another member already uses the dues code " + code + ".");
             return back;
         }
-        if (name.isBlank() || name.length() > 120 || phoneNumber.isBlank() || phoneNumber.length() > 40
-                || !Double.isFinite(totalOwed) || !Double.isFinite(pastDueBalance)
-                || !Double.isFinite(paidThisMonth) || totalOwed < 0 || pastDueBalance < 0 || paidThisMonth < 0
+        if (name.isBlank() || name.length() > 120 || phoneNumber.length() > 40
+                || !Money.allowed(totalOwed) || !Money.allowed(pastDueBalance)
+                || !Money.allowed(paidThisMonth) || totalOwed < 0 || pastDueBalance < 0 || paidThisMonth < 0
                 || pastDueBalance > totalOwed) {
             redirect.addFlashAttribute("toast", "Enter a name and valid non-negative balances (past due cannot exceed total owed).");
             return back;
@@ -2014,19 +2026,29 @@ public class DashboardController {
         }
         synchronized (store) {
             store.findMemberById(id).ifPresentOrElse(member -> {
-                if (email != null) member.setEmail(email.trim());
-                if (venmoDisplayName != null) member.setVenmoDisplayName(venmoDisplayName.trim());
-                // Every member keeps a dues code, so a blank field leaves the current one in place.
-                if (code != null && !code.isEmpty()) member.setDuesCode(code);
-                member.setName(name.trim());
-                member.setPhoneNumber(phoneNumber.trim());
-                member.setTotalOwed(totalOwed);
-                member.setPastDueBalance(pastDueBalance);
-                member.setPaidThisMonth(paidThisMonth);
-                member.setStatus(store.determineStatus(totalOwed, pastDueBalance));
+                if (paidThisMonth < member.getPaidThisMonth() - member.getPaidUnlisted() - Money.HALF_CENT
+                        || paidThisMonth < member.getPaidThisMonth() - Money.HALF_CENT && !YearMonth.now().toString().equals(member.getPaidUnlistedMonth())) {
+                    redirect.addFlashAttribute("toast", "Nothing was saved. " + member.getName() + " has "
+                            + money(member.getPaidThisMonth()) + " in payments recorded this month, so paid this month can't be lower than that.");
+                    return;
+                }
                 String previousRoster = member.getMembershipStatus();
-                if (membershipStatus != null) member.setMembershipStatus(membershipStatus);
-                store.save();
+                store.change(member, () -> {
+                    if (email != null) member.setEmail(email.trim());
+                    if (venmoDisplayName != null) member.setVenmoDisplayName(venmoDisplayName.trim());
+                    // Every member keeps a dues code, so a blank field leaves the current one in place.
+                    if (code != null && !code.isEmpty()) member.setDuesCode(code);
+                    member.setName(name.trim());
+                    member.setPhoneNumber(phoneNumber.trim());
+                    member.setTotalOwed(totalOwed);
+                    if (Money.positive(totalOwed)) member.setCreditBalance(0);
+                    member.setPastDueBalance(pastDueBalance);
+                    double added = Money.cents(paidThisMonth - member.getPaidThisMonth());
+                    if (Money.positive(added)) member.getPaymentHistory().add(Store.paymentOnProfile(added, LocalDate.now()));
+                    else if (Money.positive(-added)) member.setPaidUnlisted(member.getPaidUnlisted() + added);
+                    member.setStatus(store.determineStatus(totalOwed, pastDueBalance));
+                    if (membershipStatus != null) member.setMembershipStatus(membershipStatus);
+                });
                 redirect.addFlashAttribute("toast", previousRoster.equals(member.getMembershipStatus())
                         ? "Updated profile for " + name + "."
                         : "Updated profile for " + name + " and moved them to " + (Member.MEMBER.equals(member.getMembershipStatus())
@@ -2064,8 +2086,7 @@ public class DashboardController {
             return "redirect:/settings#paymentLinks";
         }
         synchronized (store) {
-            store.getSettings().setChapterCashServiceHandles(saved);
-            store.save();
+            store.change(store.getSettings(), () -> store.getSettings().setChapterCashServiceHandles(saved));
         }
         redirect.addFlashAttribute("toast", saved.isEmpty() ? "Payment handles cleared." : "Saved " + saved.size()
                 + (saved.size() == 1 ? " payment handle." : " payment handles.") + " Use {{venmo_link}} or {{pay_links}} in reminder templates.");
@@ -2102,7 +2123,7 @@ public class DashboardController {
                             @RequestParam(defaultValue = "") String back,
                             RedirectAttributes redirect) {
         String done = "redirect:" + ActivityController.safeBack(back, "/charges");
-        if (description.isBlank() || description.length() > 200 || !Double.isFinite(amount) || amount <= 0) {
+        if (description.isBlank() || description.length() > 200 || !Money.allowed(amount) || amount <= 0) {
             redirect.addFlashAttribute("toast", "Enter a charge description and an amount greater than zero.");
             return done;
         }
@@ -2117,21 +2138,9 @@ public class DashboardController {
         }
         boolean isPastDue = pastDue || chargeDueDate.isBefore(LocalDate.now());
         LocalDate selectedDueDate = chargeDueDate;
-        synchronized (store) {
-            store.findMemberById(id).ifPresentOrElse(member -> {
-                if (member.getCharges() == null) member.setCharges(new ArrayList<>());
-                double pastDueAmount = isPastDue ? amount : 0;
-                ChargeRecord charge = new ChargeRecord(UUID.randomUUID().toString(),
-                        LocalDate.now().toString(), description.trim(), amount, pastDueAmount);
-                charge.setDueDate(selectedDueDate.toString());
-                member.getCharges().add(charge);
-                member.setTotalOwed(member.getTotalOwed() + amount);
-                member.setPastDueBalance(member.getPastDueBalance() + pastDueAmount);
-                member.setStatus(store.determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
-                store.save();
-                redirect.addFlashAttribute("toast", "Added charge to " + member.getName() + "'s account.");
-            }, () -> redirect.addFlashAttribute("toast", "Member not found."));
-        }
+        String who = store.findMemberById(id).map(Member::getName).orElse("");
+        redirect.addFlashAttribute("toast", store.addMemberCharge(id, description.trim(), amount, selectedDueDate, isPastDue)
+                ? "Added charge to " + who + "'s account." : "Member not found.");
         return done;
     }
 
@@ -2143,7 +2152,7 @@ public class DashboardController {
                                                @RequestParam(defaultValue = "") String back,
                                                RedirectAttributes redirect) {
         String done = "redirect:" + ActivityController.safeBack(back, "/charges");
-        if (description.isBlank() || description.length() > 200 || !Double.isFinite(amount) || amount <= 0) {
+        if (description.isBlank() || description.length() > 200 || !Money.allowed(amount) || amount <= 0) {
             redirect.addFlashAttribute("toast", "Enter a charge description and an amount greater than zero.");
             return done;
         }
@@ -2358,23 +2367,16 @@ public class DashboardController {
                                @RequestParam(defaultValue = "") String back,
                                RedirectAttributes redirect) {
         String done = "redirect:" + ActivityController.safeBack(back, "/charges");
-        synchronized (store) {
-            store.findMemberById(id).ifPresentOrElse(member -> {
-                if (member.getCharges() == null) member.setCharges(new ArrayList<>());
-                ChargeRecord charge = member.getCharges().stream()
-                        .filter(item -> chargeId.equals(item.getId())).findFirst().orElse(null);
-                if (charge == null) {
-                    redirect.addFlashAttribute("toast", "Charge not found.");
-                    return;
-                }
-                member.getCharges().remove(charge);
-                member.setTotalOwed(Math.max(0, member.getTotalOwed() - charge.getRemainingAmount()));
-                member.setPastDueBalance(Math.max(0, member.getPastDueBalance() - charge.getPastDueAmount()));
-                member.setStatus(store.determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
-                store.save();
-                redirect.addFlashAttribute("toast", "Removed charge from " + member.getName() + "'s account.");
-            }, () -> redirect.addFlashAttribute("toast", "Member not found."));
+        Member member = store.findMemberById(id).orElse(null);
+        if (member == null) {
+            redirect.addFlashAttribute("toast", "Member not found.");
+            return done;
         }
+        ChargeRecord removed = store.removeMemberCharge(id, chargeId);
+        redirect.addFlashAttribute("toast", removed == null ? "Charge not found."
+                : "Removed charge from " + member.getName() + "'s account."
+                + (Money.positive(removed.getPaidAmount()) ? " The " + money(removed.getPaidAmount())
+                    + " already paid toward it was moved to their other charges or kept as credit." : ""));
         return done;
     }
 
@@ -2392,7 +2394,7 @@ public class DashboardController {
             redirect.addFlashAttribute("toast", "Choose a valid payment date.");
             return "redirect:/calendar";
         }
-        if (!Double.isFinite(amount) || amount <= 0 || description.isBlank() || description.length() > 200) {
+        if (!Money.allowed(amount) || amount <= 0 || description.isBlank() || description.length() > 200) {
             redirect.addFlashAttribute("toast", "Enter a payment description and an amount greater than zero.");
             return "redirect:/calendar?month=" + YearMonth.from(paymentDate);
         }
@@ -2439,7 +2441,7 @@ public class DashboardController {
             redirect.addFlashAttribute("toast", "Choose a category for this " + (inflow ? "inflow." : "outflow."));
             return back;
         }
-        if (!Double.isFinite(amount) || amount <= 0 || description.length() > 200 || party.length() > 120) {
+        if (!Money.allowed(amount) || amount <= 0 || description.length() > 200 || party.length() > 120) {
             redirect.addFlashAttribute("toast", "Enter an amount greater than zero (description up to 200 characters).");
             return back;
         }

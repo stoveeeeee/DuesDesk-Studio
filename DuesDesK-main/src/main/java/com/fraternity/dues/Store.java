@@ -26,6 +26,7 @@ public class Store {
             "#2563EB", "#4F46E5", "#7C3AED", "#C026D3", "#BE123C", "#C2410C",
             "#A16207", "#047857", "#0F766E", "#0E7490", "#DB2777", "#475569");
     @org.springframework.beans.factory.annotation.Value("${store.file.path}") private String DATA_FILE;
+    @org.springframework.beans.factory.annotation.Value("${app.version:}") private String appVersion;
     private final ObjectMapper mapper = new ObjectMapper().addHandler(new RetiredSmsKeys());
 
     /**
@@ -54,6 +55,12 @@ public class Store {
     private String nextActivityBatchId;
     static final int ACTIVITY_LOG_LIMIT = 20_000;
     static final int UNDO_WINDOW_DAYS = 30;
+    /** Activity log source of a GreekBill import. */
+    static final String GREEKBILL_IMPORT = "GreekBill import";
+    /** What imports were called before 1.2. */
+    private static final String OLD_GREEKBILL_IMPORT = "GreekBill CSV import";
+    static final String IMPORT_UNDO_EFFECT = "Members it added are removed, and members it updated get their earlier details and "
+            + "balances back. Anything you changed since then is kept.";
     @org.springframework.beans.factory.annotation.Value("${sms.daily-cap:100}") private int smsDailyCap = 100;
 
     public static class DataContainer {
@@ -83,6 +90,11 @@ public class Store {
         public List<ActivityEntry> activityLog = new ArrayList<>();
         /** When the log began (ISO date-time); changes before this were not recorded. */
         public String activityLogStartedAt = "";
+        /** True once "paid this month" comes from dated payments (1.2). Older files hold a running number instead. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+        public boolean paidMonthsDated;
+        /** Text conversations, oldest first (1.2). Null in a file from before, whose message log is then carried over. */
+        public List<TextMessage> textHistory;
     }
 
     public record MetricSnapshot(String date, Map<String, Double> values) {}
@@ -105,6 +117,7 @@ public class Store {
             log.warn("Unable to create the data folder for {}", DATA_FILE, e);
         }
         File file = new File(DATA_FILE);
+        copyBeforeUpgrade(file.toPath());
         if (file.exists()) {
             try {
                 DataContainer loaded = mapper.readValue(file, DataContainer.class);
@@ -127,6 +140,8 @@ public class Store {
         }
 
         ensureNotNull();
+        datePaidMonths();
+        startTextHistory();
         normalizeMembers();
         // At startup a damaged receipt is skipped, not fatal: it must never stop the app from opening.
         restoreReceiptFilesFromData(false);
@@ -180,6 +195,176 @@ public class Store {
         if (this.data.smsUsageDate == null) this.data.smsUsageDate = "";
     }
 
+    /** Data saved before 1.2: works out which part of "paid this month" has a dated payment behind it, once. */
+    private void datePaidMonths() {
+        if (data.paidMonthsDated) return;
+        YearMonth savedIn = YearMonth.now();
+        if (!data.metricHistory.isEmpty()) {
+            // Every save notes the day, so the last note is the month the number belongs to.
+            LocalDate last = Finances.day(data.metricHistory.getLast().date());
+            if (last != null && last.isBefore(LocalDate.now())) savedIn = YearMonth.from(last);
+        }
+        for (Member member : getMembersIncludingArchived()) Finances.adoptPaidThisMonth(member, savedIn);
+        for (Resident resident : data.residents) Finances.adoptPaidThisMonth(resident, savedIn);
+        data.paidMonthsDated = true;
+        settlePaidMonths();
+    }
+
+    private static final int TEXTS_PER_PERSON = 200;
+
+    /**
+     * Gives data saved before 1.2 its text conversations, from what the message log still holds, and drops the
+     * conversations of people who were deleted too long ago to be brought back.
+     */
+    private void startTextHistory() {
+        if (data.textHistory == null) {
+            data.textHistory = new ArrayList<>();
+            for (SmsLog entry : data.smsLogs.reversed()) {
+                LocalDate day = Finances.day(entry.getDate());
+                if (day == null || entry.getMessage() == null || List.of("SIMULATED", "FAILED").contains(Objects.toString(entry.getDeliveryMode(), ""))) continue;
+                List<String> people = java.util.stream.Stream.concat(
+                        getMembersIncludingArchived().stream().filter(item -> sentTo(entry, item.getName(), item.getPhoneNumber())).map(Member::getId),
+                        data.residents.stream().filter(item -> sentTo(entry, item.getName(), item.getPhoneNumber())).map(Resident::getId)).toList();
+                if (people.size() != 1) continue;
+                java.time.LocalTime time = java.time.LocalTime.NOON;
+                try {
+                    String shown = entry.getTimestamp();
+                    time = java.time.LocalTime.parse(shown.substring(shown.lastIndexOf(", ") + 2), java.time.format.DateTimeFormatter.ofPattern("hh:mm a", Locale.US));
+                } catch (RuntimeException e) {
+                    // An old log line without a readable time keeps its day.
+                }
+                data.textHistory.add(new TextMessage(UUID.randomUUID().toString(), people.getFirst(), day.atTime(time).toString(), false, entry.getMessage(), entry.getDeliveryMode()));
+            }
+        }
+        Set<String> known = new HashSet<>();
+        getMembersIncludingArchived().forEach(item -> known.add(item.getId()));
+        data.residents.forEach(item -> known.add(item.getId()));
+        String old = LocalDate.now().minusDays(UNDO_WINDOW_DAYS).toString();
+        data.textHistory.removeIf(item -> item == null || !known.contains(item.personId()) && Objects.toString(item.at(), "").compareTo(old) < 0);
+    }
+
+    private static boolean sentTo(SmsLog entry, String name, String phone) {
+        return Objects.equals(entry.getMemberName(), name) && Objects.equals(entry.getPhoneNumber(), phone);
+    }
+
+    /** Everything texted to and noted from one person, oldest first. */
+    public synchronized List<TextMessage> getTexts(String personId) {
+        ensureNotNull();
+        if (data.textHistory == null) startTextHistory();
+        return data.textHistory.stream().filter(item -> item.personId().equals(personId)).toList();
+    }
+
+    /** Adds to a conversation without saving; the caller saves with the rest of its change. */
+    void addText(TextMessage message) {
+        ensureNotNull();
+        List<TextMessage> earlier = getTexts(message.personId());
+        if (earlier.size() >= TEXTS_PER_PERSON) data.textHistory.remove(earlier.getFirst());
+        data.textHistory.add(message);
+    }
+
+    /** Notes that someone texted back; {@code body} may be empty. */
+    public synchronized boolean recordReply(String personId, String body) {
+        ensureNotNull();
+        Object person = person(personId);
+        if (person == null) return false;
+        String now = java.time.LocalDateTime.now().withNano(0).toString();
+        return changeTexts(person, () -> addText(new TextMessage(UUID.randomUUID().toString(), personId, now, true, body, "")));
+    }
+
+    /** Takes one line out of a conversation, such as a text that was opened but never sent. */
+    public synchronized boolean removeText(String messageId) {
+        ensureNotNull();
+        TextMessage message = data.textHistory.stream().filter(item -> item.id().equals(messageId)).findFirst().orElse(null);
+        if (message == null) return false;
+        Object person = person(message.personId());
+        return changeTexts(person, () -> {
+            data.textHistory.remove(message);
+            if (message.reply() || person == null) return;
+            // The last text is the one before it, if this was the one "Texted" stands for.
+            String last = getTexts(message.personId()).stream().filter(item -> !item.reply()).map(TextMessage::at).reduce((first, second) -> second).orElse(null);
+            if (person instanceof Member member && message.at().equals(member.getLastRemindedAt())) {
+                member.setLastRemindedAt(last);
+                if (last == null) member.setLastTextedDate("Never");
+            } else if (person instanceof Resident resident && message.at().equals(resident.getLastRemindedAt())) {
+                resident.setLastRemindedAt(last);
+                if (last == null) resident.setLastTextedDate("Never");
+            }
+        });
+    }
+
+    private Object person(String id) {
+        Member member = membersById.get(id);
+        return member != null ? member : findResidentById(id).orElse(null);
+    }
+
+    private boolean changeTexts(Object person, Runnable change) {
+        List<TextMessage> before = new ArrayList<>(data.textHistory);
+        Runnable undo = person == null ? () -> {} : restorer(person);
+        try {
+            change.run();
+            if (person != null) {
+                String last = data.textHistory.stream().filter(item -> item.reply() && item.personId().equals(person instanceof Member member ? member.getId() : ((Resident) person).getId()))
+                        .map(TextMessage::at).reduce((first, second) -> second).orElse(null);
+                if (person instanceof Member member) member.setLastReplyAt(last); else ((Resident) person).setLastReplyAt(last);
+            }
+            save();
+        } catch (IllegalStateException e) {
+            data.textHistory = before;
+            undo.run();
+            throw e;
+        }
+        return true;
+    }
+
+    /** "Paid this month" is worked out from the payments, so it starts at 0 when a month begins. */
+    private void settlePaidMonths() {
+        YearMonth now = YearMonth.now();
+        data.members.forEach(member -> Finances.settlePaidThisMonth(member, now));
+        data.archivedMembers.forEach(member -> Finances.settlePaidThisMonth(member, now));
+        data.residents.forEach(resident -> Finances.settlePaidThisMonth(resident, now));
+    }
+
+    /** Puts these records back exactly as they are now, for when a save fails. */
+    private Runnable restorer(java.util.Collection<?> records) {
+        Map<Object, Object> copies = new java.util.IdentityHashMap<>();
+        records.forEach(item -> copies.put(item, mapper.convertValue(item, item.getClass())));
+        return () -> {
+            copies.forEach((item, copy) -> {
+                for (java.lang.reflect.Field field : item.getClass().getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                    try {
+                        field.setAccessible(true);
+                        field.set(item, field.get(copy));
+                    } catch (IllegalAccessException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            });
+            refreshMemberIndex();
+        };
+    }
+
+    private Runnable restorer(Object... records) { return restorer(List.of(records)); }
+
+    /**
+     * Makes a change to these records and saves it. When the change or the save fails, they go back to how they were, so
+     * the screen never shows something that isn't in the file.
+     */
+    public synchronized void change(java.util.Collection<?> records, Runnable change) {
+        ensureNotNull();
+        Runnable undo = restorer(records);
+        try {
+            change.run();
+            refreshMemberIndex();
+            save();
+        } catch (RuntimeException e) {
+            undo.run();
+            throw e;
+        }
+    }
+
+    public void change(Object record, Runnable change) { change(List.of(record), change); }
+
     private void normalizeMembers() {
         for (Member member : data.members) {
             if (member.getPaymentHistory() == null) member.setPaymentHistory(new ArrayList<>());
@@ -203,6 +388,8 @@ public class Store {
 
     public synchronized void save() {
         ensureNotNull();
+        settlePaidMonths();
+        List<MetricSnapshot> graphs = new ArrayList<>(data.metricHistory);
         captureMetricSnapshot();
         com.fasterxml.jackson.databind.node.ObjectNode snapshot = null;
         List<ActivityEntry> recorded = List.of();
@@ -239,9 +426,10 @@ public class Store {
         } finally {
             if (written) {
                 if (snapshot != null) activity.reset(snapshot);
-            } else if (!recorded.isEmpty()) {
+            } else {
+                data.metricHistory = graphs;
                 List<ActivityEntry> unsaved = recorded;
-                data.activityLog.removeIf(entry -> unsaved.stream().anyMatch(item -> item == entry));
+                if (!unsaved.isEmpty()) data.activityLog.removeIf(entry -> unsaved.stream().anyMatch(item -> item == entry));
             }
             if (temporary != null) {
                 try {
@@ -320,20 +508,79 @@ public class Store {
 
     public record UndoResult(boolean undone, String message) {}
 
-    /** True when the batch deleted something in the last 30 days that has not been put back, and it can be reversed. */
+    private static boolean isGreekBillImport(List<ActivityEntry> batch) {
+        return batch.stream().allMatch(Store::isGreekBillImport);
+    }
+
+    private static boolean isGreekBillImport(ActivityEntry entry) {
+        return GREEKBILL_IMPORT.equals(entry.getSource()) || OLD_GREEKBILL_IMPORT.equals(entry.getSource());
+    }
+
+    /**
+     * True when the batch, from the last 30 days, can be reversed: it deleted something that has not been put back, or
+     * it is a GreekBill import that has not been undone.
+     */
     public static boolean undoable(List<ActivityEntry> batch, java.time.LocalDateTime now) {
         if (batch == null || batch.isEmpty()) return false;
         String source = batch.getFirst().getSource() == null ? "" : batch.getFirst().getSource();
         if (source.equals("Semester rollover") || source.equals("Restore backup")) return false;
         if (batch.stream().anyMatch(entry -> ActivityEntry.ARCHIVED.equals(entry.getAction()))) return false;
-        return batch.stream().anyMatch(entry -> entry.isRemoval() && !entry.isUndone() && entry.getItemJson() != null
+        boolean imported = isGreekBillImport(batch);
+        return batch.stream().anyMatch(entry -> !entry.isUndone()
+                && (imported || entry.isRemoval() && entry.getItemJson() != null)
                 && !entry.getTime().isBefore(now.minusDays(UNDO_WINDOW_DAYS)));
+    }
+
+    /** The newest GreekBill import that can still be undone, for the Import page. */
+    public record LastImport(String batchId, java.time.LocalDateTime at, long added, long updated) {
+        public String getSummary() {
+            List<String> parts = new ArrayList<>();
+            if (added > 0) parts.add(memberCount(added) + " added");
+            if (updated > 0) parts.add(memberCount(updated) + " updated");
+            return String.join(", ", parts);
+        }
+        public String getUndoEffect() { return IMPORT_UNDO_EFFECT; }
+    }
+
+    public synchronized Optional<LastImport> lastGreekBillImport() {
+        ensureNotNull();
+        Map<String, List<ActivityEntry>> batches = new LinkedHashMap<>();
+        for (ActivityEntry entry : data.activityLog) {
+            if (isGreekBillImport(entry) && entry.getBatchId() != null) {
+                batches.computeIfAbsent(entry.getBatchId(), key -> new ArrayList<>()).add(entry);
+            }
+        }
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        return batches.values().stream().filter(batch -> undoable(batch, now)).reduce((first, second) -> second)
+                .map(batch -> new LastImport(batch.getFirst().getBatchId(), batch.getFirst().getTime(),
+                        membersIn(batch, ActivityEntry.ADDED), membersIn(batch, ActivityEntry.CHANGED)));
+    }
+
+    private static long membersIn(List<ActivityEntry> batch, String action) {
+        // A balance change is logged as the charge, payment or credit that made it, which counts as changing the member.
+        Set<String> added = batch.stream().filter(entry -> ActivityEntry.ADDED.equals(entry.getAction())
+                && "members".equals(entry.getSection()) && entry.getParentId() == null).map(ActivityEntry::getItemKey).collect(Collectors.toSet());
+        if (ActivityEntry.ADDED.equals(action)) return added.size();
+        return batch.stream().filter(entry -> "members".equals(entry.getSection()))
+                .map(entry -> entry.getParentId() == null ? entry.getItemKey() : entry.getParentId())
+                .filter(id -> !added.contains(id)).distinct().count();
+    }
+
+    private static String memberCount(long count) {
+        return count + (count == 1 ? " member" : " members");
+    }
+
+    /** True when a member has been given anything of their own: payments, charges, credits or a payment plan. */
+    private static boolean hasHistory(com.fasterxml.jackson.databind.JsonNode member) {
+        return java.util.stream.Stream.of("paymentHistory", "charges", "credits", "installments")
+                .anyMatch(field -> !member.path(field).isEmpty());
     }
 
     /**
      * Reverses one recorded action: everything it deleted goes back where it was, anything it added alongside is taken
      * out, balances move back by exactly what the action moved them, and fields it changed are restored when nothing
-     * has changed them since. The undo is itself recorded in the log.
+     * has changed them since. The undo is itself recorded in the log. Undoing a GreekBill import keeps a member it added
+     * once someone has recorded a payment, charge, credit or plan for them.
      */
     public synchronized UndoResult undoActivity(String batchId) {
         ensureNotNull();
@@ -344,14 +591,18 @@ public class Store {
         if (!undoable(batch, now)) {
             return new UndoResult(false, batch.stream().anyMatch(ActivityEntry::isUndone)
                     ? "That change was already undone."
-                    : "Only deletions from the last " + UNDO_WINDOW_DAYS + " days can be undone.");
+                    : "Only deletions and GreekBill imports from the last " + UNDO_WINDOW_DAYS + " days can be undone.");
         }
         Map<String, com.fasterxml.jackson.databind.JsonNode> trees = new LinkedHashMap<>();
         java.util.function.Function<String, com.fasterxml.jackson.databind.JsonNode> tree =
                 section -> trees.computeIfAbsent(section, key -> mapper.valueToTree(sectionValue(key)));
         Set<String> adjusted = new HashSet<>();
+        boolean imported = isGreekBillImport(batch);
         int restored = 0;
+        int removed = 0;
+        Set<String> changedMembers = new HashSet<>();
         List<String> restoredNames = new ArrayList<>();
+        Set<String> keptNames = new LinkedHashSet<>();
         try {
             // Whole records first, so the items that belong to them have somewhere to go back to.
             List<ActivityEntry> removals = batch.stream()
@@ -382,7 +633,18 @@ public class Store {
                 String key = ActivityRecorder.keyField(entry.getSection(), entry.getCollection());
                 for (int i = 0; i < list.size(); i++) {
                     if (entry.getItemKey() != null && entry.getItemKey().equals(list.get(i).path(key).asText(null))) {
+                        if (imported && hasHistory(list.get(i))) {
+                            keptNames.add(list.get(i).path("name").asText());
+                            break;
+                        }
                         list.remove(i);
+                        if (entry.getParentId() == null) removed++;
+                        else {
+                            changedMembers.add(entry.getParentId());
+                            var owner = findByKey((com.fasterxml.jackson.databind.node.ArrayNode) tree.apply(entry.getSection()),
+                                    ActivityRecorder.keyField(entry.getSection(), null), entry.getParentId());
+                            if (owner != null) takeBackAllocations(owner, entry);
+                        }
                         break;
                     }
                 }
@@ -392,20 +654,30 @@ public class Store {
                 if (!ActivityEntry.CHANGED.equals(entry.getAction()) || entry.isUndone()) continue;
                 com.fasterxml.jackson.databind.node.ObjectNode target = locate(tree.apply(entry.getSection()), entry);
                 if (target == null) continue;
+                boolean changedBack = false;
                 for (ActivityEntry.FieldChange change : entry.getChanges()) {
+                    if ("paidThisMonth".equals(change.getField())) {
+                        takeBackUnlisted(target, change);
+                        continue;
+                    }
                     com.fasterxml.jackson.databind.JsonNode current = target.get(change.getField());
                     String currentRaw = current == null || current.isNull() ? null : current.toString();
                     String after = change.getRawAfter() == null || "null".equals(change.getRawAfter()) ? null : change.getRawAfter();
-                    if (!Objects.equals(currentRaw, after)) continue;
+                    if (!Objects.equals(currentRaw, after)) {
+                        keptNames.add(target.path("name").asText());
+                        continue;
+                    }
                     if (change.getRawBefore() == null) target.remove(change.getField());
                     else target.set(change.getField(), mapper.readTree(change.getRawBefore()));
+                    changedBack = true;
                 }
+                if (changedBack) changedMembers.add(entry.getParentId() == null ? entry.getItemKey() : entry.getParentId());
             }
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             log.warn("Unable to read an activity log entry for undo", e);
             return new UndoResult(false, "That change could not be undone because its saved copy is unreadable.");
         }
-        if (restored == 0) return new UndoResult(false, "Everything this change deleted is already back.");
+        if (restored == 0 && !imported) return new UndoResult(false, "Everything this change deleted is already back.");
 
         // Apply the rebuilt sections; keep the old ones to fall back on if the save fails.
         DataContainer previous = new DataContainer();
@@ -426,6 +698,7 @@ public class Store {
             entry.setUndoneBatchId(undoBatch);
         });
         ensureNotNull();
+        settlePaidMonths();
         normalizeMembers();
         refreshMemberIndex();
         nextActivityBatchId = undoBatch;
@@ -452,9 +725,22 @@ public class Store {
             refreshMemberIndex();
             throw e;
         }
+        if (imported) return new UndoResult(true, importUndoMessage(removed, changedMembers.size(), keptNames));
         String what = String.join(", ", restoredNames) + (restored > restoredNames.size()
                 ? " and " + (restored - restoredNames.size()) + " more" : "");
         return new UndoResult(true, "Restored " + what + ".");
+    }
+
+    private static String importUndoMessage(int removed, int reverted, Set<String> keptNames) {
+        List<String> parts = new ArrayList<>();
+        if (removed > 0) parts.add(memberCount(removed) + " it added " + (removed == 1 ? "was" : "were") + " removed");
+        if (reverted > 0) parts.add(memberCount(reverted) + " went back to the earlier values");
+        String message = "Import undone" + (parts.isEmpty() ? "." : ": " + String.join(", and ", parts) + ".");
+        if (keptNames.isEmpty()) return message;
+        List<String> shown = keptNames.stream().limit(3).toList();
+        return message + " Check " + String.join(", ", shown)
+                + (keptNames.size() > shown.size() ? " and " + (keptNames.size() - shown.size()) + " more" : "")
+                + ": changes made since the import were kept.";
     }
 
     private Object sectionValue(String section) {
@@ -516,14 +802,59 @@ public class Store {
         com.fasterxml.jackson.databind.node.ObjectNode parent = findByKey(array,
                 ActivityRecorder.keyField(entry.getSection(), null), entry.getParentId());
         if (parent == null) return;
+        boolean member = parent.has("totalOwed");
+        String owedField = member ? "totalOwed" : "balanceDue";
+        // What is owed and what is in credit are two sides of one balance, so they move together.
+        double net = parent.path(owedField).asDouble() - parent.path("creditBalance").asDouble();
         for (ActivityEntry.FieldChange change : entry.getParentChanges()) {
-            try {
-                double before = Double.parseDouble(change.getRawBefore());
-                double after = Double.parseDouble(change.getRawAfter());
-                double current = parent.path(change.getField()).asDouble();
-                parent.put(change.getField(), Money.cents(Math.max(0, current + (before - after))));
-            } catch (RuntimeException ignored) {
-                // Not a number: nothing to move back.
+            double before = number(change.getRawBefore());
+            double back = before - number(change.getRawAfter());
+            switch (change.getField()) {
+                case "totalOwed", "balanceDue" -> net += back;
+                case "creditBalance" -> net -= back;
+                case "paidThisMonth" -> takeBackUnlisted(parent, change);
+                default -> parent.put(change.getField(), Money.cents(Math.max(0, parent.path(change.getField()).asDouble() + back)));
+            }
+        }
+        parent.put(owedField, Money.cents(Math.max(0, net)));
+        if (net < -Money.HALF_CENT) parent.put("creditBalance", Money.cents(-net));
+        else parent.remove("creditBalance");
+        if (member) parent.put("pastDueBalance", Money.cents(Math.min(parent.path("pastDueBalance").asDouble(), Math.max(0, net))));
+    }
+
+    private static double number(String raw) {
+        try {
+            return raw == null ? 0 : Double.parseDouble(raw);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** Before 1.2 an import raised "paid this month" with no payment behind it; undoing it takes that amount back out. */
+    private static void takeBackUnlisted(com.fasterxml.jackson.databind.node.ObjectNode person, ActivityEntry.FieldChange change) {
+        double left = person.path("paidUnlisted").asDouble() - (number(change.getRawAfter()) - number(change.getRawBefore()));
+        if (left > Money.HALF_CENT && person.hasNonNull("paidUnlistedMonth")) person.put("paidUnlisted", Money.cents(left));
+        else person.remove(List.of("paidUnlisted", "paidUnlistedMonth"));
+    }
+
+    /** Takes a removed payment or credit back off the charges and installments it had gone toward. */
+    private static void takeBackAllocations(com.fasterxml.jackson.databind.node.ObjectNode person, ActivityEntry entry) {
+        for (ActivityEntry.Allocation part : entry.getAllocations()) {
+            com.fasterxml.jackson.databind.node.ObjectNode item = findByKey(arrayIn(person, part.collection()), "id", part.itemKey());
+            if (item == null) continue;
+            item.put("paidAmount", Money.cents(Math.max(0, item.path("paidAmount").asDouble() - part.paid())));
+            if ("charges".equals(part.collection())) {
+                double remaining = Math.max(0, item.path("amount").asDouble() - item.path("paidAmount").asDouble());
+                item.put("pastDueAmount", Money.cents(Math.min(remaining, item.path("pastDueAmount").asDouble() + part.pastDue())));
+            } else if (item.get("receipts") instanceof com.fasterxml.jackson.databind.node.ArrayNode receipts) {
+                double left = part.paid();
+                for (int i = receipts.size() - 1; i >= 0 && left > Money.HALF_CENT; i--) {
+                    String key = receipts.get(i).path("paymentKey").asText(null);
+                    boolean same = "paymentHistory".equals(entry.getCollection()) ? entry.getItemKey().equals(key) : key == null;
+                    if (!same) continue;
+                    left -= receipts.get(i).path("amount").asDouble();
+                    receipts.remove(i);
+                }
             }
         }
     }
@@ -584,6 +915,11 @@ public class Store {
             DataContainer restored = mapper.readValue(backup.toFile(), DataContainer.class);
             if (restored == null) throw new IllegalStateException("Dues data backup is empty: " + backup);
             data = restored;
+            if (Files.exists(target)) { // Kept, in case someone can recover more from it than the backup holds.
+                Path unreadable = target.resolveSibling(target.getFileName() + ".unreadable-" + LocalDate.now() + ".json");
+                Files.copy(target, unreadable, StandardCopyOption.REPLACE_EXISTING);
+                setOwnerOnlyFilePermissions(unreadable);
+            }
             Files.copy(backup, target, StandardCopyOption.REPLACE_EXISTING);
             log.warn("Restored dues data from backup {}", backup);
             save();
@@ -592,6 +928,26 @@ public class Store {
             log.error("Unable to restore dues data backup {}", backup, restoreFailure);
             throw new IllegalStateException("Dues data and its backup are unreadable. No data was overwritten.",
                     restoreFailure);
+        }
+    }
+
+    /** The first time a new version opens a data file, the file is copied as it was. The three latest copies are kept. */
+    private void copyBeforeUpgrade(Path file) {
+        if (appVersion == null || appVersion.isBlank() || !Files.exists(file)) return;
+        String prefix = file.getFileName() + ".before-";
+        Path copy = file.resolveSibling(prefix + appVersion + ".json");
+        if (Files.exists(copy)) return;
+        try {
+            Files.copy(file, copy);
+            setOwnerOnlyFilePermissions(copy);
+            Files.setLastModifiedTime(copy, java.nio.file.attribute.FileTime.from(java.time.Instant.now()));
+            try (java.util.stream.Stream<Path> files = Files.list(copy.toAbsolutePath().getParent())) {
+                List<Path> copies = files.filter(path -> path.getFileName().toString().startsWith(prefix))
+                        .sorted(java.util.Comparator.comparing((Path path) -> path.toFile().lastModified()).reversed()).toList();
+                for (Path old : copies.stream().skip(3).toList()) Files.deleteIfExists(old);
+            }
+        } catch (Exception e) {
+            log.warn("Unable to copy the data file before version {} opens it", appVersion, e);
         }
     }
 
@@ -660,6 +1016,7 @@ public class Store {
 
     public synchronized List<Member> getMembers() {
         ensureNotNull();
+        settlePaidMonths();
         refreshPastDueCharges();
         applyLateFees();
         return new ArrayList<>(data.members);
@@ -693,7 +1050,8 @@ public class Store {
                     log.warn("Skipping late fee for charge {} with invalid due date", charge.getId());
                     continue;
                 }
-                if (dueDate.plusDays(settings.getLateFeeGraceDays()).isAfter(today)) continue;
+                // Paying on the due date, or on the last day of grace, is still on time.
+                if (!dueDate.plusDays(settings.getLateFeeGraceDays()).isBefore(today)) continue;
                 double amount = "PERCENT".equals(settings.getLateFeeType())
                         ? charge.getRemainingAmount() * settings.getLateFeeAmount() / 100.0
                         : settings.getLateFeeAmount();
@@ -704,14 +1062,9 @@ public class Store {
                 fee.setDueDate(today.toString());
                 fee.setLateFeeForChargeId(charge.getId());
                 newFees.add(fee);
-                member.setTotalOwed(member.getTotalOwed() + amount);
-                member.setPastDueBalance(member.getPastDueBalance() + amount);
                 changed = true;
             }
-            if (!newFees.isEmpty()) {
-                member.getCharges().addAll(newFees);
-                member.setStatus(determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
-            }
+            newFees.forEach(fee -> addCharge(member, fee));
         }
         if (changed) save();
     }
@@ -1709,7 +2062,7 @@ public class Store {
                         double additionalPastDue = Math.max(0, remaining - charge.getPastDueAmount());
                         if (additionalPastDue > 0.005) {
                             charge.setPastDueAmount(remaining);
-                            member.setPastDueBalance(member.getPastDueBalance() + additionalPastDue);
+                            member.setPastDueBalance(Math.min(member.getTotalOwed(), member.getPastDueBalance() + additionalPastDue));
                             memberChanged = true;
                         }
                     }
@@ -1741,25 +2094,47 @@ public class Store {
 
     public synchronized void addMember(Member member) {
         ensureNotNull();
+        Finances.adoptPaidThisMonth(member, YearMonth.now());
         data.members.add(member);
         refreshMemberIndex();
-        save();
+        saveOrRollback(() -> {
+            data.members.remove(member);
+            refreshMemberIndex();
+        });
     }
 
+    /**
+     * Takes a member off the roster with their history. A bank or Venmo deposit that was matched to them goes back to
+     * waiting for a match, because the money is still in the account.
+     */
     public synchronized boolean removeMember(String id) {
         ensureNotNull();
-        boolean removed = data.members.removeIf(member -> id.equals(member.getId()));
-        if (removed) {
-            // A chair held by the removed member goes back to having no member assigned.
-            data.chairBudgets.stream().filter(budget -> id.equals(budget.getChairMemberId())).forEach(budget -> budget.setChairMemberId(null));
-            refreshMemberIndex();
-            save();
-        }
-        return removed;
+        Member member = membersById.get(id);
+        if (member == null) return false;
+        List<FlowEntry> deposits = data.flowEntries.stream().filter(entry -> id.equals(entry.getReconciledMemberId())).toList();
+        List<ChairBudget> chairs = data.chairBudgets.stream().filter(budget -> id.equals(budget.getChairMemberId())).toList();
+        Runnable undo = restorer(deposits);
+        int at = data.members.indexOf(member);
+        data.members.remove(member);
+        deposits.forEach(entry -> {
+            entry.setReconciliationStatus("PENDING");
+            entry.setReconciledMemberId(null);
+            entry.setReconciledPaymentKey(null);
+        });
+        // A chair held by the removed member goes back to having no member assigned.
+        chairs.forEach(budget -> budget.setChairMemberId(null));
+        refreshMemberIndex();
+        saveOrRollback(() -> {
+            data.members.add(at, member);
+            chairs.forEach(budget -> budget.setChairMemberId(id));
+            undo.run();
+        });
+        return true;
     }
 
     public synchronized List<Resident> getResidents() {
         ensureNotNull();
+        settlePaidMonths();
         return new ArrayList<>(data.residents);
     }
 
@@ -1770,17 +2145,47 @@ public class Store {
 
     public synchronized void addResident(Resident resident) {
         ensureNotNull();
+        Finances.adoptPaidThisMonth(resident, YearMonth.now());
         data.residents.add(resident);
         // A new resident with no link chosen is matched to a roster member by name, like existing ones.
         if (!resident.isLinkDecided()) autoLinkResidents();
-        save();
+        saveOrRollback(() -> data.residents.remove(resident));
     }
 
+    /** Takes a resident off the rent ledger. Rent they paid into the chapter's cash stays in Cash Flow. */
     public synchronized boolean removeResident(String id) {
         ensureNotNull();
-        boolean removed = data.residents.removeIf(resident -> id.equals(resident.getId()));
-        if (removed) save();
-        return removed;
+        List<Resident> before = new ArrayList<>(data.residents);
+        if (!data.residents.removeIf(resident -> id.equals(resident.getId()))) return false;
+        saveOrRollback(() -> data.residents = before);
+        return true;
+    }
+
+    /**
+     * Records rent that came in on {@code date}. Paying more than is due leaves a credit for the next charge. With
+     * {@code inCash} the money is also added to Cash Flow; leave it off when the same deposit is imported from the bank.
+     */
+    public synchronized boolean recordRentPayment(String residentId, double amount, LocalDate date, boolean inCash) {
+        ensureNotNull();
+        Resident resident = findResidentById(residentId).orElse(null);
+        if (resident == null || date == null || !Double.isFinite(amount) || !Money.positive(amount)) return false;
+        String id = UUID.randomUUID().toString();
+        Runnable undo = restorer(resident);
+        int entries = data.flowEntries.size();
+        resident.getPayments().add(new Resident.RentPayment(id, date.toString(), Money.cents(amount), inCash));
+        resident.addToBalance(-amount);
+        Finances.settlePaidThisMonth(resident, YearMonth.now());
+        if (inCash) {
+            FlowEntry entry = new FlowEntry("rent-" + id, date.toString(), "Rent payment", resident.getName(), amount, "Rent ledger");
+            entry.setCategory(TransactionCategories.RENT);
+            entry.setReconciliationStatus("MANUAL");
+            data.flowEntries.add(entry);
+        }
+        saveOrRollback(() -> {
+            data.flowEntries.subList(entries, data.flowEntries.size()).clear();
+            undo.run();
+        });
+        return true;
     }
 
     /** Adds one itemized charge to each listed resident's rent bill. Returns how many residents were charged (0 if invalid). */
@@ -1801,45 +2206,28 @@ public class Store {
                 .map(id -> data.residents.stream().filter(resident -> id.equals(resident.getId())).findFirst().orElse(null))
                 .filter(Objects::nonNull).toList();
         if (targets.size() != ids.size()) return 0;
-        Map<Resident, Double> previousBalances = new LinkedHashMap<>();
-        for (Resident resident : targets) {
-            previousBalances.put(resident, resident.getBalanceDue());
+        String dueOn = due;
+        change(targets, () -> targets.forEach(resident -> {
             ChargeRecord charge = new ChargeRecord(UUID.randomUUID().toString(), LocalDate.now().toString(),
                     description.trim(), amount, 0);
-            charge.setDueDate(due);
+            charge.setDueDate(dueOn);
             resident.getCharges().add(charge);
-            resident.setBalanceDue(resident.getBalanceDue() + amount);
-        }
-        try {
-            save();
-        } catch (IllegalStateException e) {
-            previousBalances.forEach((resident, balance) -> {
-                resident.getCharges().removeLast();
-                resident.setBalanceDue(balance);
-            });
-            throw e;
-        }
+            resident.addToBalance(amount);
+        }));
         return targets.size();
     }
 
-    /** Removes a charge and takes its amount back off the balance (never below zero). */
+    /** Removes a charge and takes its amount back off the balance. If it was already paid, that money becomes a credit. */
     public synchronized boolean removeResidentCharge(String residentId, String chargeId) {
         ensureNotNull();
         Resident resident = findResidentById(residentId).orElse(null);
         if (resident == null || chargeId == null) return false;
-        List<ChargeRecord> previousCharges = new ArrayList<>(resident.getCharges());
-        ChargeRecord charge = previousCharges.stream().filter(item -> chargeId.equals(item.getId())).findFirst().orElse(null);
+        ChargeRecord charge = resident.getCharges().stream().filter(item -> chargeId.equals(item.getId())).findFirst().orElse(null);
         if (charge == null) return false;
-        double previousBalance = resident.getBalanceDue();
-        resident.getCharges().remove(charge);
-        resident.setBalanceDue(Math.max(0, previousBalance - charge.getAmount()));
-        try {
-            save();
-        } catch (IllegalStateException e) {
-            resident.setCharges(previousCharges);
-            resident.setBalanceDue(previousBalance);
-            throw e;
-        }
+        change(resident, () -> {
+            resident.getCharges().remove(charge);
+            resident.addToBalance(-charge.getAmount());
+        });
         return true;
     }
 
@@ -1879,44 +2267,93 @@ public class Store {
         save();
     }
 
-    public synchronized int importCsv(MultipartFile file) throws Exception {
+    /** What a GreekBill import did. {@code payments} is money recorded as received. */
+    public record GreekBillResult(int updated, int added, double payments, double charged) {}
+
+    /**
+     * Carries out the changes the treasurer ticked in the import review, all or none. A higher balance is added as a
+     * charge and a lower one as a payment or a credit, so the account's history explains the new number and nothing that
+     * was already there is replaced. Throws IllegalArgumentException when a choice no longer fits the roster.
+     */
+    public synchronized GreekBillResult applyGreekBill(List<GreekBillCsvParser.Row> rows, List<GreekBillImportService.Decision> decisions, LocalDate date) {
         ensureNotNull();
-        String text = new String(file.getBytes(), StandardCharsets.UTF_8);
-        List<GreekBillCsvParser.Row> rows = GreekBillCsvParser.parse(text);
-        Map<String, Member> membersByName = data.members.stream()
-                .collect(Collectors.toMap(member -> member.getName().toLowerCase(Locale.ROOT),
-                        member -> member, (first, ignored) -> first));
-        for (GreekBillCsvParser.Row row : rows) {
-            String name = row.name();
-            String phone = row.phone() == null ? "" : row.phone();
-            double totalOwed = row.totalOwed();
-            Member existing = membersByName.get(name.toLowerCase(Locale.ROOT));
-
-            if (existing != null) {
-                double previousTotalOwed = existing.getTotalOwed();
-                double pastDue = row.pastDue() != null ? row.pastDue() : existing.getPastDueBalance();
-                if (!phone.isBlank()) existing.setPhoneNumber(phone);
-                existing.setTotalOwed(totalOwed);
-                existing.setPastDueBalance(pastDue);
-                existing.setStatus(determineStatus(totalOwed, pastDue));
-
-                if (row.paidThisMonth() != null) {
-                    existing.setPaidThisMonth(row.paidThisMonth());
-                } else if (previousTotalOwed > totalOwed) {
-                    existing.setPaidThisMonth(existing.getPaidThisMonth() + (previousTotalOwed - totalOwed));
-                }
-            } else {
-                double pastDue = row.pastDue() != null ? row.pastDue() : 0.0;
-                double paidMonth = row.paidThisMonth() != null ? row.paidThisMonth() : 0.0;
-                Member created = new Member(UUID.randomUUID().toString(), name, phone, totalOwed, pastDue,
-                        paidMonth, determineStatus(totalOwed, pastDue), "Never", false);
-                data.members.add(created);
-                membersByName.put(name.toLowerCase(Locale.ROOT), created);
+        String unchanged = " Nothing was changed.";
+        Map<Integer, Member> targets = new LinkedHashMap<>();
+        Set<Integer> chosen = new HashSet<>();
+        for (GreekBillImportService.Decision decision : decisions) {
+            if (decision.row() < 0 || decision.row() >= rows.size() || !chosen.add(decision.row())) {
+                throw new IllegalArgumentException("That review doesn't match the file." + unchanged + " Upload the file again.");
             }
+            GreekBillCsvParser.Row row = rows.get(decision.row());
+            if ("create".equals(decision.action())) {
+                if (!row.greekBillId().isEmpty() && data.members.stream().anyMatch(member -> row.greekBillId().equals(member.getGreekBillId()))) {
+                    throw new IllegalArgumentException(row.name() + " is already on the roster." + unchanged + " Reload the review.");
+                }
+                continue;
+            }
+            Member member = decision.memberId() == null ? null : membersById.get(decision.memberId());
+            if (!"update".equals(decision.action()) || member == null) {
+                throw new IllegalArgumentException("Choose who " + row.name() + " is, or leave them out." + unchanged);
+            }
+            if (targets.containsValue(member)) {
+                throw new IllegalArgumentException("Two accounts in the file were matched to " + member.getName() + "." + unchanged);
+            }
+            if (Math.abs(GreekBillImportService.balance(member) - decision.expected()) >= Money.HALF_CENT) {
+                throw new IllegalArgumentException(member.getName() + "'s balance changed after this review was opened." + unchanged + " Check it again below.");
+            }
+            targets.put(decision.row(), member);
         }
-        refreshMemberIndex();
-        save();
-        return rows.size();
+
+        Runnable undo = restorer(targets.values());
+        List<Member> before = new ArrayList<>(data.members);
+        int added = 0;
+        double payments = 0;
+        double charged = 0;
+        try {
+            for (GreekBillImportService.Decision decision : decisions) {
+                GreekBillCsvParser.Row row = rows.get(decision.row());
+                Member member = targets.get(decision.row());
+                if (member == null) {
+                    double pastDue = Math.min(row.pastDue() == null ? 0 : row.pastDue(), row.totalOwed());
+                    member = new Member(UUID.randomUUID().toString(), row.name(), row.phone() == null ? "" : row.phone().trim(), row.totalOwed(), pastDue,
+                            row.paidThisMonth() == null ? 0 : row.paidThisMonth(), determineStatus(row.totalOwed(), pastDue), "Never", false);
+                    member.setCreditBalance(Math.max(0, -row.balance()));
+                    if (row.roster() != null) member.setMembershipStatus(row.roster());
+                    member.setGreekBillId(row.greekBillId());
+                    Finances.adoptPaidThisMonth(member, YearMonth.now());
+                    data.members.add(member);
+                    added++;
+                    continue;
+                }
+                boolean keep = "keep".equals(decision.how());
+                double change = keep ? 0 : Money.cents(row.balance() - GreekBillImportService.balance(member));
+                if (change >= Money.HALF_CENT) {
+                    ChargeRecord charge = newCharge("GreekBill balance update", change, null, false);
+                    charge.setDate(date.toString());
+                    addCharge(member, charge);
+                    charged += change;
+                } else if (change <= -Money.HALF_CENT && "adjust".equals(decision.how())) {
+                    applyCredit(member, new MemberCredit(UUID.randomUUID().toString(), date.toString(), "GreekBill balance correction", -change, null));
+                } else if (change <= -Money.HALF_CENT) {
+                    applyPayment(member, new PaymentRecord(date.toString(), -change, "Paid through GreekBill", "greekbill:" + UUID.randomUUID()), null);
+                    payments -= change;
+                }
+                if (row.pastDue() != null && !keep) {
+                    member.setPastDueBalance(row.pastDue());
+                    capPastDue(member);
+                }
+                if (!row.greekBillId().isEmpty()) member.setGreekBillId(row.greekBillId());
+                if (decision.phone() && row.phone() != null && !row.phone().isBlank()) member.setPhoneNumber(row.phone().trim());
+                if (decision.roster() && row.roster() != null) member.setMembershipStatus(row.roster());
+            }
+            refreshMemberIndex();
+            save();
+        } catch (RuntimeException e) {
+            data.members = before;
+            undo.run();
+            throw e;
+        }
+        return new GreekBillResult(targets.size(), added, Money.cents(payments), Money.cents(charged));
     }
 
     /** The full saved state as pretty-printed JSON, for moving to another computer. */
@@ -1939,6 +2376,8 @@ public class Store {
         data = imported;
         try {
             ensureNotNull();
+            datePaidMonths();
+            startTextHistory();
             normalizeMembers();
             restoreReceiptFilesFromData(true);
             refreshMemberIndex();
@@ -1975,7 +2414,7 @@ public class Store {
 
     public synchronized int[] importBankCsv(MultipartFile file) throws Exception {
         ensureNotNull();
-        List<FlowEntry> parsed = BankCsvParser.parse(new String(file.getBytes(), StandardCharsets.UTF_8));
+        List<FlowEntry> parsed = BankCsvParser.parse(ImportText.read(file.getBytes()));
         Set<String> existing = data.flowEntries.stream().map(FlowEntry::getId).collect(Collectors.toSet());
         // Bank rows already saved, counted by content, so rows imported under an older ID scheme are still
         // recognized. Each saved row can only absorb one incoming row.
@@ -2153,32 +2592,15 @@ public class Store {
         String paymentKey = "flow-reconciliation:" + entry.getId();
         if (paymentKeys.contains(paymentKey)) return false;
 
-        double previousOwed = member.getTotalOwed();
-        double previousPastDue = member.getPastDueBalance();
-        double previousPaidMonth = member.getPaidThisMonth();
-        String previousStatus = member.getStatus();
-        List<PaymentInstallment> installments = copiesOf(member.getInstallments());
-        if (member.getCharges() == null) member.setCharges(new ArrayList<>());
-        List<ChargeRecord> charges = new ArrayList<>(member.getCharges());
-        List<Double> previousChargePaid = charges.stream().map(ChargeRecord::getPaidAmount).toList();
-        List<Double> previousChargePastDue = charges.stream().map(ChargeRecord::getPastDueAmount).toList();
-        String previousFlowStatus = entry.getReconciliationStatus();
-        String previousFlowMember = entry.getReconciledMemberId();
-        String previousFlowPayment = entry.getReconciledPaymentKey();
+        Runnable undo = restorer(member, entry);
         String aliasKey = rememberAlias ? normalizeAlias(entry.getCounterparty()) : "";
         String previousAliasMemberId = aliasKey.isBlank() ? null : data.counterpartyAliases.get(aliasKey);
-        List<String> previousPayerAliases = new ArrayList<>(member.getRecognizedPayerAliases());
         // The same money may already be on the account, because the installment was marked paid before the deposit was
         // imported. Then the deposit is tied to that payment instead of being counted a second time.
         PaymentRecord recorded = markedPayment(member, entry.getAmount(), paymentDate);
         PaymentRecord payment = recorded != null ? recorded : new PaymentRecord(paymentDate.toString(), entry.getAmount(),
                 "Reconciled " + entry.getSource() + ": " + entry.getDescription(), paymentKey);
-        if (recorded == null) {
-            member.getPaymentHistory().add(payment);
-            applyPaymentBalance(member, payment, paymentDate);
-            allocateInstallmentPayment(member, entry.getAmount(), paymentDate.toString(), paymentKey, installmentId);
-            allocateChargePayment(member, entry.getAmount());
-        }
+        if (recorded == null) applyPayment(member, payment, installmentId);
         entry.setReconciliationStatus("RECONCILED");
         entry.setReconciledMemberId(memberId);
         entry.setReconciledPaymentKey(payment.getIdempotencyKey());
@@ -2191,26 +2613,11 @@ public class Store {
             save();
             return true;
         } catch (IllegalStateException e) {
-            if (recorded == null) member.getPaymentHistory().remove(payment);
-            member.setTotalOwed(previousOwed);
-            member.setPastDueBalance(previousPastDue);
-            member.setPaidThisMonth(previousPaidMonth);
-            member.setStatus(previousStatus);
-            member.setInstallments(installments);
-            member.setCharges(charges);
-            for (int i = 0; i < charges.size(); i++) {
-                charges.get(i).setPaidAmount(previousChargePaid.get(i));
-                charges.get(i).setPastDueAmount(previousChargePastDue.get(i));
-            }
-            entry.setReconciliationStatus(previousFlowStatus);
-            entry.setReconciledMemberId(previousFlowMember);
-            entry.setReconciledPaymentKey(previousFlowPayment);
+            undo.run();
             if (!aliasKey.isBlank()) {
                 if (previousAliasMemberId == null) data.counterpartyAliases.remove(aliasKey);
                 else data.counterpartyAliases.put(aliasKey, previousAliasMemberId);
             }
-            member.setRecognizedPayerAliases(previousPayerAliases);
-            removePaymentKey(paymentKey);
             throw e;
         }
     }
@@ -2274,6 +2681,23 @@ public class Store {
         }
     }
 
+    /** A payment typed into "paid this month" on a profile: dated today, so it counts in cash and in this month's total. */
+    static PaymentRecord paymentOnProfile(double amount, LocalDate today) {
+        return new PaymentRecord(today.toString(), amount, "Payment entered on the profile", "profile:" + UUID.randomUUID());
+    }
+
+    /** Keeps a deposit that isn't dues as other money in, so it still counts in Cash Flow and cash on hand. */
+    public synchronized boolean keepAsOtherIncome(String flowEntryId) {
+        FlowEntry entry = data.flowEntries.stream()
+                .filter(item -> flowEntryId.equals(item.getId())).findFirst().orElse(null);
+        if (entry == null || !"PENDING".equals(entry.getReconciliationStatus())) return false;
+        change(entry, () -> {
+            entry.setReconciliationStatus("MANUAL");
+            if (entry.getCategory() == null || entry.getCategory().isBlank()) entry.setCategory(TransactionCategories.OTHER_INCOME);
+        });
+        return true;
+    }
+
     public synchronized int addBatchCharges(List<String> memberIds, String description, double amount, String dueDate) {
         ensureNotNull();
         if (memberIds == null || memberIds.isEmpty() || description == null || description.isBlank()
@@ -2286,31 +2710,62 @@ public class Store {
         }
         List<Member> members = memberIds.stream().distinct().map(membersById::get).filter(Objects::nonNull).toList();
         if (members.isEmpty() || members.size() != memberIds.stream().distinct().count()) return 0;
-        Map<Member, MemberBalanceSnapshot> previous = new LinkedHashMap<>();
-        for (Member member : members) {
-            if (member.getCharges() == null) member.setCharges(new ArrayList<>());
-            previous.put(member, new MemberBalanceSnapshot(member.getTotalOwed(), member.getPastDueBalance(),
-                    member.getStatus(), new ArrayList<>(member.getCharges())));
-            double pastDueAmount = due.isBefore(LocalDate.now()) ? amount : 0;
-            member.getCharges().add(new ChargeRecord(UUID.randomUUID().toString(), LocalDate.now().toString(),
-                    description.trim(), amount, pastDueAmount));
-            member.getCharges().getLast().setDueDate(due.toString());
-            member.setTotalOwed(member.getTotalOwed() + amount);
-            member.setPastDueBalance(member.getPastDueBalance() + pastDueAmount);
-            member.setStatus(determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
-        }
-        try {
-            save();
-        } catch (IllegalStateException e) {
-            previous.forEach((member, snapshot) -> {
-                member.setTotalOwed(snapshot.totalOwed());
-                member.setPastDueBalance(snapshot.pastDue());
-                member.setStatus(snapshot.status());
-                member.setCharges(snapshot.charges());
-            });
-            throw e;
-        }
+        change(members, () -> members.forEach(member -> addCharge(member, newCharge(description.trim(), amount, due, due.isBefore(LocalDate.now())))));
         return members.size();
+    }
+
+    /** Adds one charge to a member's account. Any credit they have goes toward it first. */
+    public synchronized boolean addMemberCharge(String memberId, String description, double amount, LocalDate due, boolean pastDue) {
+        ensureNotNull();
+        Member member = memberId == null ? null : membersById.get(memberId);
+        if (member == null || !Double.isFinite(amount) || !Money.positive(amount)) return false;
+        change(member, () -> addCharge(member, newCharge(description, amount, due, pastDue)));
+        return true;
+    }
+
+    /**
+     * Takes a charge off a member's account. Money already paid toward it isn't lost: it goes to their other charges, and
+     * what is left becomes credit. Returns the charge, or null when it isn't there.
+     */
+    public synchronized ChargeRecord removeMemberCharge(String memberId, String chargeId) {
+        ensureNotNull();
+        Member member = memberId == null ? null : membersById.get(memberId);
+        ChargeRecord charge = member == null || member.getCharges() == null ? null : member.getCharges().stream()
+                .filter(item -> chargeId.equals(item.getId())).findFirst().orElse(null);
+        if (charge == null) return null;
+        change(member, () -> {
+            member.getCharges().remove(charge);
+            member.setPastDueBalance(Math.max(0, member.getPastDueBalance() - charge.getPastDueAmount()));
+            member.addToBalance(-charge.getAmount());
+            allocateChargePayment(member, Math.min(charge.getAmount(), charge.getPaidAmount()));
+            capPastDue(member);
+        });
+        return charge;
+    }
+
+    private static ChargeRecord newCharge(String description, double amount, LocalDate due, boolean pastDue) {
+        ChargeRecord charge = new ChargeRecord(UUID.randomUUID().toString(), LocalDate.now().toString(), description, amount, pastDue ? amount : 0);
+        if (due != null) charge.setDueDate(due.toString());
+        return charge;
+    }
+
+    /** Every new charge goes through here, so credit is used up and the totals always match. Doesn't save. */
+    private void addCharge(Member member, ChargeRecord charge) {
+        if (member.getCharges() == null) member.setCharges(new ArrayList<>());
+        double fromCredit = Math.min(member.getCreditBalance(), charge.getRemainingAmount());
+        member.addToBalance(charge.getAmount());
+        if (Money.positive(fromCredit)) {
+            charge.setPaidAmount(charge.getPaidAmount() + fromCredit);
+            charge.setPastDueAmount(Math.min(charge.getPastDueAmount(), charge.getRemainingAmount()));
+        }
+        member.getCharges().add(charge);
+        member.setPastDueBalance(member.getPastDueBalance() + charge.getPastDueAmount());
+        capPastDue(member);
+    }
+
+    private void capPastDue(Member member) {
+        member.setPastDueBalance(Math.min(member.getPastDueBalance(), member.getTotalOwed()));
+        member.setStatus(determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
     }
 
     /** What happened to one fine or discount; {@code amount} is what was actually applied (discounts stop at $0). */
@@ -2335,14 +2790,7 @@ public class Store {
         }
         if (member.getCharges() == null) member.setCharges(new ArrayList<>());
         if (member.getInstallments() == null) member.setInstallments(new ArrayList<>());
-        double previousOwed = member.getTotalOwed();
-        double previousPastDue = member.getPastDueBalance();
-        String previousStatus = member.getStatus();
-        List<ChargeRecord> previousCharges = new ArrayList<>(member.getCharges());
-        List<Double> previousChargePaid = previousCharges.stream().map(ChargeRecord::getPaidAmount).toList();
-        List<Double> previousChargePastDue = previousCharges.stream().map(ChargeRecord::getPastDueAmount).toList();
-        List<PaymentInstallment> previousInstallments = copiesOf(member.getInstallments());
-        List<MemberCredit> previousCredits = new ArrayList<>(member.getCredits());
+        Runnable undo = restorer(member);
 
         double applied;
         if (ChargePreset.DISCOUNT.equals(type)) {
@@ -2350,11 +2798,7 @@ public class Store {
                 return new AdjustmentResult(false, 0, member.getName() + " has no balance to discount.");
             }
             applied = Money.cents(Math.min(amount, member.getTotalOwed()));
-            member.getCredits().add(new MemberCredit(UUID.randomUUID().toString(), today.toString(), label, applied, null));
-            member.setTotalOwed(Money.cents(Math.max(0, member.getTotalOwed() - applied)));
-            member.setPastDueBalance(Money.cents(Math.max(0, member.getPastDueBalance() - applied)));
-            allocateInstallmentPayment(member, applied, today.toString(), null, null);
-            allocateChargePayment(member, applied);
+            applyCredit(member, new MemberCredit(UUID.randomUUID().toString(), today.toString(), label, applied, null));
         } else {
             LocalDate due = today;
             if (dueDate != null && !dueDate.isBlank()) {
@@ -2368,24 +2812,12 @@ public class Store {
             double pastDueAmount = due.isBefore(today) ? applied : 0;
             ChargeRecord charge = new ChargeRecord(UUID.randomUUID().toString(), today.toString(), label, applied, pastDueAmount);
             charge.setDueDate(due.toString());
-            member.getCharges().add(charge);
-            member.setTotalOwed(Money.cents(member.getTotalOwed() + applied));
-            member.setPastDueBalance(Money.cents(member.getPastDueBalance() + pastDueAmount));
+            addCharge(member, charge);
         }
-        member.setStatus(determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
         try {
             save();
         } catch (IllegalStateException e) {
-            member.setTotalOwed(previousOwed);
-            member.setPastDueBalance(previousPastDue);
-            member.setStatus(previousStatus);
-            member.setCharges(previousCharges);
-            for (int i = 0; i < previousCharges.size(); i++) {
-                previousCharges.get(i).setPaidAmount(previousChargePaid.get(i));
-                previousCharges.get(i).setPastDueAmount(previousChargePastDue.get(i));
-            }
-            member.setInstallments(previousInstallments);
-            member.setCredits(previousCredits);
+            undo.run();
             throw e;
         }
         String money = String.format(java.util.Locale.US, "$%,.2f", applied);
@@ -2707,15 +3139,30 @@ public class Store {
         }
     }
 
-    private record MemberBalanceSnapshot(double totalOwed, double pastDue, String status, List<ChargeRecord> charges) {}
+    /**
+     * Puts a payment on the account: the balance goes down (past 0 it becomes credit), and the money goes toward the
+     * installments and charges, oldest first. Doesn't save.
+     */
+    private void applyPayment(Member member, PaymentRecord payment, String installmentId) {
+        if (member.getPaymentHistory() == null) member.setPaymentHistory(new ArrayList<>());
+        member.getPaymentHistory().add(payment);
+        settle(member, payment.getAmount(), payment.getDate(), payment.getIdempotencyKey(), installmentId);
+        Finances.settlePaidThisMonth(member, YearMonth.now());
+    }
 
-    private void applyPaymentBalance(Member member, PaymentRecord payment, LocalDate paymentDate) {
-        member.setTotalOwed(Math.max(0, member.getTotalOwed() - payment.getAmount()));
-        member.setPastDueBalance(Math.max(0, member.getPastDueBalance() - payment.getAmount()));
-        if (YearMonth.from(paymentDate).equals(YearMonth.now())) {
-            member.setPaidThisMonth(member.getPaidThisMonth() + payment.getAmount());
-        }
-        member.setStatus(determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
+    /** Lowers the balance without money coming in: a discount, or a correction. Doesn't save. */
+    private void applyCredit(Member member, MemberCredit credit) {
+        member.getCredits().add(credit);
+        settle(member, credit.getAmount(), credit.getDate(), null, null);
+    }
+
+    private void settle(Member member, double amount, String date, String paymentKey, String installmentId) {
+        // What is late is paid first.
+        member.setPastDueBalance(Math.max(0, member.getPastDueBalance() - amount));
+        member.addToBalance(-amount);
+        allocateInstallmentPayment(member, amount, date, paymentKey, installmentId);
+        allocateChargePayment(member, amount);
+        capPastDue(member);
     }
 
     /**
@@ -2741,7 +3188,7 @@ public class Store {
         if (member.getCharges() == null) return;
         double remaining = amount;
         List<ChargeRecord> ordered = member.getCharges().stream()
-                .sorted(Comparator.comparing(charge -> charge.getDueDate() == null ? charge.getDate() : charge.getDueDate()))
+                .sorted(Comparator.comparing(charge -> charge.getDueDate() == null ? Objects.toString(charge.getDate(), "") : charge.getDueDate()))
                 .toList();
         for (ChargeRecord charge : ordered) {
             double allocated = Math.min(remaining, charge.getRemainingAmount());
@@ -2760,12 +3207,6 @@ public class Store {
         paymentKeys = Set.copyOf(updated);
     }
 
-    private void removePaymentKey(String key) {
-        Set<String> updated = new HashSet<>(paymentKeys);
-        updated.remove(key);
-        paymentKeys = Set.copyOf(updated);
-    }
-
     public synchronized List<MetricSnapshot> getMetricHistory() {
         ensureNotNull();
         return new ArrayList<>(data.metricHistory);
@@ -2773,18 +3214,14 @@ public class Store {
 
     private void captureMetricSnapshot() {
         LocalDate today = LocalDate.now();
-        double recordedPayments = data.members.stream()
-                .filter(member -> member.getPaymentHistory() != null)
-                .flatMap(member -> member.getPaymentHistory().stream())
-                .mapToDouble(PaymentRecord::getAmount)
-                .sum();
+        double recordedPayments = Finances.duesCollected(data.members);
         double outstanding = data.members.stream().mapToDouble(Member::getTotalOwed).sum();
         double pastDue = data.members.stream().mapToDouble(Member::getPastDueBalance).sum();
         double monthlyInflow = data.members.stream().mapToDouble(Member::getPaidThisMonth).sum();
         double pool = recordedPayments + outstanding;
         Map<String, Double> values = new LinkedHashMap<>();
         values.put("collection-velocity-run-rate", monthlyInflow / today.getDayOfMonth());
-        values.put("net-collection-rate", pool > 0 ? recordedPayments / pool * 100 : 0);
+        values.put("net-collection-rate", Finances.collectionRate(data.members));
         values.put("delinquency-default-rate", pool > 0 ? pastDue / pool * 100 : 0);
         values.put("average-dues-per-member-adpm",
                 data.members.isEmpty() ? 0 : recordedPayments / data.members.size());
@@ -2803,7 +3240,7 @@ public class Store {
     /** Adds new Venmo rows (already-imported Venmo IDs are ignored). Returns {added, duplicates, skipped}. */
     public synchronized int[] importVenmoCsv(MultipartFile file) throws Exception {
         ensureNotNull();
-        VenmoCsvParser.Result result = VenmoCsvParser.parse(new String(file.getBytes(), StandardCharsets.UTF_8));
+        VenmoCsvParser.Result result = VenmoCsvParser.parse(ImportText.read(file.getBytes()));
         Set<String> existing = data.flowEntries.stream().map(FlowEntry::getId).collect(Collectors.toSet());
         List<FlowEntry> added = new ArrayList<>();
         int duplicates = 0;
@@ -2913,14 +3350,17 @@ public class Store {
         String shown = member != null ? member.getLastTextedDate() : resident.getLastTextedDate();
         String previous = member != null ? member.getLastRemindedAt() : resident.getLastRemindedAt();
         List<String> installmentTimes = about.stream().map(PaymentInstallment::getLastRemindedAt).toList();
+        List<TextMessage> texts = new ArrayList<>(data.textHistory);
         if (member != null) member.setLastTextedDate(entry.getTimestamp()); else resident.setLastTextedDate(entry.getTimestamp());
         if (at != null) {
             if (member != null) member.setLastRemindedAt(at); else resident.setLastRemindedAt(at);
             about.forEach(item -> item.setLastRemindedAt(at));
+            addText(new TextMessage(UUID.randomUUID().toString(), member != null ? member.getId() : resident.getId(), at, false, entry.getMessage(), entry.getDeliveryMode()));
         }
         try {
             addSmsLog(entry);
         } catch (IllegalStateException e) {
+            data.textHistory = texts;
             data.smsLogs.remove(entry);
             if (member != null) { member.setLastTextedDate(shown); member.setLastRemindedAt(previous); }
             else { resident.setLastTextedDate(shown); resident.setLastRemindedAt(previous); }
@@ -2935,44 +3375,17 @@ public class Store {
         if (member == null || payment == null || payment.getDate() == null
                 || !Double.isFinite(payment.getAmount()) || payment.getAmount() <= 0
                 || payment.getIdempotencyKey() == null || payment.getIdempotencyKey().isBlank()) return false;
-        java.time.LocalDate paymentDate;
-        try {
-            paymentDate = java.time.LocalDate.parse(payment.getDate());
-        } catch (java.time.format.DateTimeParseException e) {
-            return false;
-        }
+        if (!validDate(payment.getDate())) return false;
         if (member.getPaymentHistory() == null) member.setPaymentHistory(new ArrayList<>());
         if (paymentKeys.contains(payment.getIdempotencyKey())) return false;
-        double previousTotalOwed = member.getTotalOwed();
-        double previousPastDueBalance = member.getPastDueBalance();
-        double previousPaidThisMonth = member.getPaidThisMonth();
-        String previousStatus = member.getStatus();
         if (member.getInstallments() == null) member.setInstallments(new ArrayList<>());
-        List<PaymentInstallment> previousInstallments = copiesOf(member.getInstallments());
-        if (member.getCharges() == null) member.setCharges(new ArrayList<>());
-        List<ChargeRecord> previousCharges = new ArrayList<>(member.getCharges());
-        List<Double> previousChargePaid = previousCharges.stream().map(ChargeRecord::getPaidAmount).toList();
-        List<Double> previousChargePastDue = previousCharges.stream().map(ChargeRecord::getPastDueAmount).toList();
-        member.getPaymentHistory().add(payment);
+        Runnable undo = restorer(member);
+        applyPayment(member, payment, installmentId);
         addPaymentKey(payment.getIdempotencyKey());
-        applyPaymentBalance(member, payment, paymentDate);
-        allocateInstallmentPayment(member, payment.getAmount(), payment.getDate(), payment.getIdempotencyKey(), installmentId);
-        allocateChargePayment(member, payment.getAmount());
         try {
             save();
         } catch (IllegalStateException e) {
-            member.getPaymentHistory().remove(payment);
-            member.setTotalOwed(previousTotalOwed);
-            member.setPastDueBalance(previousPastDueBalance);
-            member.setPaidThisMonth(previousPaidThisMonth);
-            member.setStatus(previousStatus);
-            member.setInstallments(previousInstallments);
-            member.setCharges(previousCharges);
-            for (int i = 0; i < previousCharges.size(); i++) {
-                previousCharges.get(i).setPaidAmount(previousChargePaid.get(i));
-                previousCharges.get(i).setPastDueAmount(previousChargePastDue.get(i));
-            }
-            removePaymentKey(payment.getIdempotencyKey());
+            undo.run();
             throw e;
         }
         return true;

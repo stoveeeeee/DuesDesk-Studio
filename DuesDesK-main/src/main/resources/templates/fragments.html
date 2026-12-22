@@ -985,6 +985,10 @@
     .context-select .flag { font-size: 1rem; line-height: 1; }
     /* Default pills are neutral; the active one earns the accent. */
     .filter-pill-group, .seg-tabs { display: inline-flex; align-items: center; gap: .2rem; background: var(--bg-subtle); padding: .25rem; border-radius: var(--radius-pill); border: 1px solid var(--border-subtle); }
+    /* On a phone the row of filters scrolls by itself instead of widening the page. */
+    @media (max-width: 575.98px) { .filter-pill-group { max-width: 100%; overflow-x: auto; scrollbar-width: none; } .filter-pill-group > * { flex: 0 0 auto; } .flow-table-tools > div { min-width: 0; max-width: 100%; } }
+    /* Hidden labels inside a wide table stay inside its scroll area. */
+    .table-responsive { position: relative; }
     .filter-pill, .seg-tab {
         display: inline-flex; align-items: center; gap: .4rem; border: 0; background: transparent; color: var(--text-muted); font-size: .8rem; font-weight: 600;
         padding: .4rem .9rem; border-radius: var(--radius-pill); line-height: 1.25; white-space: nowrap; cursor: pointer;
@@ -1108,6 +1112,12 @@
     .list-row + .list-row { position: relative; }
     .list-row + .list-row::before { content: ''; position: absolute; left: 16px; right: 16px; top: 0; height: 1px; background: var(--border-subtle); }
     .list-row:hover + .list-row::before, .list-row:hover::before { opacity: 0; }
+    /* A name of any length stays in its own space instead of covering the buttons or pushing columns off the page. */
+    .list-row > .row-id { flex: 1 1 auto; overflow: hidden; }
+    .list-row > .row-id > .min-w-0 { min-width: 0; }
+    .member-row .row-id .member-name, .member-row .row-id .member-phone { max-width: 22rem; overflow: hidden; overflow-wrap: break-word; }
+    .member-row .row-id .member-name { max-height: 2.5em; }
+    .member-row .row-id .member-phone { max-height: 1.3em; }
     .list-row .row-end { display: flex; align-items: center; gap: .6rem; flex-shrink: 0; text-align: right; }
     .list-group-item { border-color: var(--border-subtle); padding: 14px 0; }
     .list-group-flush > .list-group-item:last-child { border-bottom: 0; }

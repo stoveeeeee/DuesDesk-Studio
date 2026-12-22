@@ -75,6 +75,10 @@ public class ActivityController {
 
         public boolean isUndone() { return entries.stream().allMatch(ActivityEntry::isUndone); }
         public boolean isRemoval() { return entries.stream().anyMatch(ActivityEntry::isRemoval); }
+        public String getUndoEffect() {
+            return Store.GREEKBILL_IMPORT.equals(source) ? Store.IMPORT_UNDO_EFFECT
+                    : "Everything it deleted is put back and balances return to what they were.";
+        }
         public String getTime() { return at.format(TIME); }
         public String getDay() { return at.toLocalDate().toString(); }
         public List<String> getCategories() {

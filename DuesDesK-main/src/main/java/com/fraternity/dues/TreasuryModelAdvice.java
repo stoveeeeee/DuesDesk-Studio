@@ -40,6 +40,7 @@ public class TreasuryModelAdvice {
         if ("/".equals(path) || "/index".equals(path)) {
             List<ReminderSequenceService.Plan> plans = sequence.preview(today);
             model.addAttribute("sequencePlans", plans);
+            model.addAttribute("sequenceCredits", sequence.creditsNeeded(plans));
             model.addAttribute("flaggedMembers", sequence.flaggedMembers());
             Map<String, List<ReminderStep>> notices = new LinkedHashMap<>();
             store.getMembers().forEach(member -> notices.put(member.getId(), PastDueNoticeService.notices(member)));

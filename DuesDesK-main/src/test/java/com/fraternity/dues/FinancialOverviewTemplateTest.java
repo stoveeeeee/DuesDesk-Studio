@@ -41,7 +41,7 @@ class FinancialOverviewTemplateTest {
         pending.setReconciliationStatus("PENDING");
         AppSettings settings = new AppSettings();
         settings.setOpeningCashBalance(1000);
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of(member));
         when(store.getArchivedMembers()).thenReturn(List.of());
         when(store.getFlowEntries()).thenReturn(List.of(pending));
@@ -68,7 +68,7 @@ class FinancialOverviewTemplateTest {
         WebContext context = new WebContext(exchange, java.util.Locale.ENGLISH, model);
         String html = templateEngine.process("numbers", context);
 
-        assertTrue(html.contains("Overall cash available"));
+        assertTrue(html.contains("Cash on hand"));
         assertTrue(html.contains("Cash available to spend"));
         assertTrue(html.contains("Expected dues within one week"));
         assertTrue(html.contains("$1,110.00"));
@@ -77,34 +77,16 @@ class FinancialOverviewTemplateTest {
         assertTrue(html.contains("input.type = 'text'"));
         assertTrue(html.contains("document.addEventListener('DOMContentLoaded', enableCommaNumberInputs)"));
         assertTrue(html.contains("Enter a number; use commas only as thousands separators"));
-        assertTrue(html.contains("What is this purchase for?"));
-        assertTrue(html.contains("Emergency plumbing repair"));
-        assertTrue(html.contains("How urgent is it?"));
-        assertTrue(html.contains("Emergency — safety or critical operations"));
-        assertTrue(html.contains("Recommendation"));
-        assertTrue(html.contains("data-fullscreen-target=\"calculatorResult\""));
-        assertTrue(html.contains("data-fullscreen-portal=\"true\""));
-        assertTrue(html.contains("View calculator result full screen"));
-        assertTrue(html.contains("Full screen"));
-        assertTrue(html.contains("#calculatorResult .small { font-size:.98rem;line-height:1.65; }"));
-        assertTrue(html.contains(".calculator-result.is-fullscreen"));
-        assertTrue(html.contains("left:.75rem;z-index:1100;overflow-y:auto;"));
+        assertTrue(html.contains("data-question=\"Can we spend $1,500 on Emergency plumbing repair? It&#39;s an emergency.\""), "a link with a purchase in it still gets its answer");
+        assertTrue(html.contains("Ask the advisor"));
+        assertTrue(html.contains("Message the advisor"));
         assertTrue(html.contains(".ledger-fullscreen.is-fullscreen .table-responsive { flex: 0 1 auto; min-height: 0; max-height: 100%; }"));
         assertTrue(html.contains(".table-responsive > .table { margin-bottom: 0; }"));
         assertTrue(html.contains("target.parentElement.insertBefore(portalPlaceholder, target)"));
-        assertTrue(html.contains("document.body.appendChild(target)"));
         assertTrue(html.contains("portalPlaceholder.parentNode.insertBefore(target, portalPlaceholder)"));
-        assertTrue(html.contains("Exit calculator result full screen"));
-        assertTrue(html.contains("Do not approve the full purchase as quoted"));
-        assertTrue(html.contains("Safety-critical or emergency repair"));
-        assertTrue(html.contains("Minimum confirmed funding gap"));
-        assertTrue(html.contains("Recommended plan to restore positive operating cash"));
-        assertTrue(html.contains("Secure at least $390.00"));
-        assertTrue(html.contains("If you decide to proceed anyway"));
-        assertTrue(html.contains("This is a rules-based budgeting aid"));
         assertTrue(html.contains("1 transaction needs reconciliation"));
         assertTrue(html.contains("Review Cash Flow"));
-        assertTrue(html.indexOf("Overall cash available") < html.indexOf("id=\"spendCalculator\""));
+        assertTrue(html.indexOf("Cash on hand") < html.indexOf("id=\"spendCalculator\""));
     }
 
     @Test
@@ -113,7 +95,7 @@ class FinancialOverviewTemplateTest {
         member.setPaymentHistory(List.of(new PaymentRecord("2026-10-01", 100, "Dues")));
         AppSettings settings = new AppSettings();
         settings.setOpeningCashBalance(2000);
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of(member));
         when(store.getArchivedMembers()).thenReturn(List.of());
         when(store.getFlowEntries()).thenReturn(List.of());
@@ -124,15 +106,14 @@ class FinancialOverviewTemplateTest {
         String view = new DashboardController(store, new SmsService(store))
                 .numbers("1,000", "plumbing repair", "soon", model);
 
-        SpendingAdvisor.Advice advice = (SpendingAdvisor.Advice) model.getAttribute("advice");
         assertEquals("numbers", view);
-        assertEquals(1000, advice.expense(), 0.001);
-        assertEquals("plumbing repair", advice.purpose());
+        assertEquals("Can we spend $1,000 on plumbing repair? We need it soon.", model.getAttribute("advisorQuestion"));
+        assertEquals(null, model.getAttribute("expenseError"));
     }
 
     @Test
     void calculatorShowsValidationForMalformedCommaFormattedAmount() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of());
         when(store.getArchivedMembers()).thenReturn(List.of());
         when(store.getFlowEntries()).thenReturn(List.of());
@@ -143,9 +124,8 @@ class FinancialOverviewTemplateTest {
         new DashboardController(store, new SmsService(store))
                 .numbers("1,00", "plumbing repair", "soon", model);
 
-        assertEquals("1,00", model.getAttribute("expenseInput"));
+        assertEquals(null, model.getAttribute("advisorQuestion"));
         assertEquals("Enter a valid amount; use commas only as thousands separators (for example, 1,000.00).",
                 model.getAttribute("expenseError"));
-        assertEquals(null, model.getAttribute("advice"));
     }
 }

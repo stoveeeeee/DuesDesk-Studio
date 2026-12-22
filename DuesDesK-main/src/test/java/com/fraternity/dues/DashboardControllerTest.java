@@ -23,7 +23,7 @@ class DashboardControllerTest {
 
     @Test
     void chargeIsSavedToTheBudgetWithoutAnyDuesCredit() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         ChairBudget budget = new ChairBudget("b1", "Rush", 500);
         when(store.getChairBudgets()).thenReturn(List.of(budget));
         when(store.addReimbursement(eq("b1"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
@@ -40,7 +40,7 @@ class DashboardControllerTest {
 
     @Test
     void savingAChairPassesItsOptionalRaiseGoalAndRaisedMoneyIsRecorded() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         ChairBudget budget = new ChairBudget("b1", "Philanthropy", 200);
         when(store.getChairBudgets()).thenReturn(List.of(budget));
         when(store.addRaised(eq("b1"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
@@ -69,7 +69,7 @@ class DashboardControllerTest {
     }
     @Test
     void chairChargesSaveEveryListedRowKeepingCommasAndSkippingBlankRows() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         ChairBudget budget = new ChairBudget("b1", "Rush", 500);
         when(store.getChairBudgets()).thenReturn(List.of(budget));
         when(store.addChairCharges(eq("b1"), org.mockito.ArgumentMatchers.anyList())).thenReturn(2);
@@ -95,7 +95,7 @@ class DashboardControllerTest {
 
     @Test
     void chairChargesRejectAnInvalidRowWithoutSavingAny() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getChairBudgets()).thenReturn(List.of(new ChairBudget("b1", "Rush", 500)));
         DashboardController controller = new DashboardController(store, new SmsService(store));
         var form = new org.springframework.util.LinkedMultiValueMap<String, String>();
@@ -110,7 +110,7 @@ class DashboardControllerTest {
 
     @Test
     void calendarOutflowIsSavedAsManualCategorizedEntry() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.addManualFlowEntry(org.mockito.ArgumentMatchers.any())).thenReturn(true);
         DashboardController controller = new DashboardController(store, new SmsService(store));
         RedirectAttributesModelMap redirect = new RedirectAttributesModelMap();
@@ -133,7 +133,7 @@ class DashboardControllerTest {
 
     @Test
     void calendarMemberDuesInflowRecordsPaymentOnMember() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.recordPayment(eq("m1"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         DashboardController controller = new DashboardController(store, new SmsService(store));
 
@@ -149,7 +149,7 @@ class DashboardControllerTest {
 
     @Test
     void calendarTransactionRejectsMismatchedCategoryAndMissingMember() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         DashboardController controller = new DashboardController(store, new SmsService(store));
 
         // An outflow category submitted as money in, and dues without a member, are both refused.
@@ -165,7 +165,7 @@ class DashboardControllerTest {
 
     @Test
     void appearancePreferenceIsSavedAndRejectsUnknownModes() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         when(store.getSettings()).thenReturn(settings);
         DashboardController controller = new DashboardController(store, new SmsService(store));
@@ -180,7 +180,7 @@ class DashboardControllerTest {
 
     @Test
     void cloudBackupRecoveryPasswordRequiresEnabledBackups() throws Exception {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         when(store.getSettings()).thenReturn(settings);
         CloudBackupService cloudBackupService = mock(CloudBackupService.class);
@@ -196,7 +196,7 @@ class DashboardControllerTest {
 
     @Test
     void cloudBackupRecoveryPasswordIsReturnedWithoutCachingAndClearsPasswordArray() throws Exception {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         settings.setCloudBackupEnabled(true);
         when(store.getSettings()).thenReturn(settings);
@@ -218,7 +218,7 @@ class DashboardControllerTest {
 
     @Test
     void treasurySettingsPersistLateFeeClearanceAndMeetingPacketPolicies() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         when(store.getSettings()).thenReturn(settings);
         DashboardController controller = new DashboardController(store, new SmsService(store));
@@ -242,7 +242,7 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void dashboardGroupsMemberPaymentsByMonthAndTotalsEachMonth() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("member-1", "Alex Member", "555-000-0000",
                 0, 0, 0, "Paid in Full", "Never", false);
         member.setPaymentHistory(List.of(
@@ -275,7 +275,7 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void dashboardStatCatalogIncludesCurrentRosterCount() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member first = new Member("member-1", "Alex Member", "555-000-0000",
                 0, 0, 0, "Paid in Full", "Never", false);
         Member second = new Member("member-2", "Sam Member", "555-000-0001",
@@ -302,7 +302,7 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void dashboardShowsAccountScheduleProgressAndPastDueAttention() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("member-1", "Alex Member", "555-000-0000",
                 120, 20, 0, "Delinquent", "Never", false);
         member.setInstallments(List.of(
@@ -343,7 +343,7 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void dashboardOrdersAttentionByUrgencyAndOmitsSnoozedMembers() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         settings.getAttentionSnoozes().put("snoozed-member", LocalDate.now().plusDays(3).toString());
         Member pastDue = new Member("past-due-member", "Past Due", "555-000-0001",
@@ -378,7 +378,7 @@ class DashboardControllerTest {
 
     @Test
     void snoozingAttentionPersistsTheChosenDuration() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         Member member = new Member("member-1", "Alex", "555-000-0000",
                 100, 20, 0, "Delinquent", "Never", false);
@@ -398,7 +398,7 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void calendarCountsPaymentsAndListsTheSelectedDate() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("member-1", "Alex Member", "555-000-0000",
                 100, 0, 0, "Payment Plan", "Never", false);
         member.setPaymentHistory(List.of(
@@ -429,7 +429,7 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void calendarSelectionShowsMemberPaymentsAndLedgerTransactionsForThatDay() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("member-1", "Alex Member", "555-000-0000",
                 100, 0, 0, "Payment Plan", "Never", false);
         member.setPaymentHistory(List.of(
@@ -458,7 +458,7 @@ class DashboardControllerTest {
 
     @Test
     void recordingPaymentUpdatesBalancesAndPersistsHistory() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("member-1", "Alex Member", "555-000-0000",
                 100, 30, 0, "Delinquent", "Never", false);
         member.setPaymentHistory(new ArrayList<>());
@@ -475,14 +475,13 @@ class DashboardControllerTest {
     }
 
     @Test
-    void addingAndRemovingChargeReversesItsBalanceImpact() {
-        Store store = mock(Store.class);
+    void addingAndRemovingChargeReversesItsBalanceImpact(@org.junit.jupiter.api.io.TempDir java.nio.file.Path folder) {
+        Store store = new Store();
+        org.springframework.test.util.ReflectionTestUtils.setField(store, "DATA_FILE", folder.resolve("store.json").toString());
+        store.init();
         Member member = new Member("member-1", "Alex Member", "555-000-0000",
                 100, 20, 0, "Delinquent", "Never", false);
-        member.setCharges(new ArrayList<>());
-        when(store.findMemberById(member.getId())).thenReturn(Optional.of(member));
-        when(store.determineStatus(150, 70)).thenReturn("Delinquent");
-        when(store.determineStatus(100, 20)).thenReturn("Delinquent");
+        store.addMember(member);
 
         DashboardController controller = new DashboardController(store, new SmsService(store));
         RedirectAttributesModelMap redirect = new RedirectAttributesModelMap();
@@ -496,19 +495,19 @@ class DashboardControllerTest {
         assertEquals(100, member.getTotalOwed());
         assertEquals(20, member.getPastDueBalance());
         assertTrue(member.getCharges().isEmpty());
-        verify(store, org.mockito.Mockito.times(2)).save();
     }
 
     @Test
     @SuppressWarnings("unchecked")
     void numbersShowsAllRequestedMetricsAndIncludesPaidMembersInRosterAverage() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member paidMember = new Member("member-1", "Alex Member", "555-000-0000",
                 0, 0, 0, "Paid in Full", "Never", false);
         paidMember.setPaymentHistory(List.of(new PaymentRecord("2026-10-01", 100, "Dues")));
         Member balanceMember = new Member("member-2", "Sam Member", "555-000-0001",
                 100, 25, 0, "Delinquent", "Never", false);
         when(store.getMembers()).thenReturn(List.of(paidMember, balanceMember));
+        when(store.getSettings()).thenReturn(new AppSettings());
 
         Model model = new ExtendedModelMap();
         new DashboardController(store, new SmsService(store)).numbers(model);
@@ -528,7 +527,7 @@ class DashboardControllerTest {
 
     @Test
     void metricHistoryReturnsOnlySnapshotsWithinCustomDateRange() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         LocalDate today = LocalDate.now();
         when(store.getMetricHistory()).thenReturn(List.of(
                 new Store.MetricSnapshot(today.minusDays(5).toString(), Map.of("net-collection-rate", 20.0)),
@@ -550,7 +549,7 @@ class DashboardControllerTest {
 
     @Test
     void metricHistoryRejectsInvalidOrReversedCustomDateRanges() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         DashboardController controller = new DashboardController(store, new SmsService(store));
 
         assertEquals(400, controller.metricHistory("net-collection-rate", "not-a-date",
@@ -562,7 +561,7 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void dashboardPaginatesLargeRosterWithoutChangingChapterTotals() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         List<Member> roster = java.util.stream.IntStream.range(0, 30)
                 .mapToObj(index -> new Member("member-" + index, "Member " + index, "555-000-0000",
                         10, 0, 0, "Payment Plan", "Never", false))
@@ -585,8 +584,51 @@ class DashboardControllerTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void searchingGetsEveryPageOfEveryRoster() {
+        Store store = StoreMock.create();
+        List<Member> roster = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            Member member = new Member("m" + i, "Member " + i, "555", 10, 0, 0, "Payment Plan", "Never", false);
+            if (i >= 30) member.setMembershipStatus(Member.ALUMNI);
+            roster.add(member);
+        }
+        when(store.getMembers()).thenReturn(roster);
+        when(store.getSettings()).thenReturn(new AppSettings());
+        when(store.getSmsLogs()).thenReturn(List.of());
+        when(store.getFlowEntries()).thenReturn(List.of());
+        DashboardController controller = new DashboardController(store, new SmsService(store));
+
+        Model page = new ExtendedModelMap();
+        controller.dashboard(2, null, null, false, page);
+        assertEquals(5 + 25, ((List<Member>) page.getAttribute("ledgerMembers")).size());
+        assertEquals(java.util.Set.of(), page.getAttribute("beyondPage"));
+
+        Model all = new ExtendedModelMap();
+        controller.dashboard(2, null, null, true, all);
+        assertEquals(60, ((List<Member>) all.getAttribute("ledgerMembers")).stream().distinct().count());
+        assertEquals(60, ((List<Member>) all.getAttribute("ledgerMembers")).size());
+        java.util.Set<String> beyond = (java.util.Set<String>) all.getAttribute("beyondPage");
+        assertEquals(25 + 5, beyond.size(), "the page being looked at stays the same");
+        assertTrue(beyond.contains("m0") && !beyond.contains("m25") && !beyond.contains("m30") && beyond.contains("m59"));
+        assertEquals(2, all.getAttribute("currentPage"));
+    }
+
+    @Test
+    void dashboardBoxesChosenBeforeTheIhqSavingsBoxAreKept() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        AppSettings old = json.readValue("{\"dashboardStats\":[\"rate\",\"ihq\",\"balance\",\"pastdue\",\"inflow\"]}", AppSettings.class);
+        assertEquals(List.of("rate", "ihq", "balance", "pastdue", "inflow", "ihq-monthly"), old.getDashboardStats());
+        String saved = json.writeValueAsString(old);
+        assertTrue(!saved.contains("ihqDueDate") && !saved.contains("smsLowCredits") && !saved.contains("lowCreditWarning"), "unset options are left out");
+        assertEquals(20, old.lowCreditWarning());
+        old.setSmsLowCredits(0);
+        assertEquals(0, json.readValue(json.writeValueAsString(old), AppSettings.class).lowCreditWarning());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void theLedgerShowsOneRosterAtATimeWhileTotalsCoverEveryone() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member active = new Member("a", "Active Member", "1", 100, 0, 0, "Payment Plan", "Never", false);
         Member inactive = new Member("i", "Inactive Member", "2", 50, 0, 0, "Payment Plan", "Never", false);
         inactive.setMembershipStatus("inactive");
@@ -614,7 +656,7 @@ class DashboardControllerTest {
 
     @Test
     void theProfileStatusMovesAMemberBetweenRostersAndReturnsToTheSameView() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("m1", "Jordan Hayes", "555", 0, 0, 0, "Paid in Full", "Never", false);
         when(store.findMemberById("m1")).thenReturn(Optional.of(member));
         when(store.determineStatus(0, 0)).thenReturn("Paid in Full");
@@ -631,10 +673,11 @@ class DashboardControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void inactiveAndAlumniDuesHaveTheirOwnCollectionRateAndUnpaidStats() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member active = new Member("a", "Active", "1", 100, 0, 0, "Payment Plan", "Never", false);
         Member inactive = new Member("i", "Inactive", "2", 150, 0, 50, "Payment Plan", "Never", false);
         inactive.setMembershipStatus(Member.INACTIVE);
+        inactive.setPaidUnlisted(50);
         Member alumnus = new Member("o", "Alumnus", "3", 0, 0, 30, "Paid in Full", "Never", false);
         alumnus.setMembershipStatus(Member.ALUMNI);
         AppSettings settings = new AppSettings();

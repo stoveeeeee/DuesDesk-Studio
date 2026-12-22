@@ -29,7 +29,7 @@ class RentLedgerTemplateTest {
 
     @Test
     void rentLedgerTableEndsAtItsRowsInsteadOfStretchingToViewportHeight() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getResidents()).thenReturn(List.of(
                 new Resident("r1", "Alex Resident", "555-0100", "1A", 500, 0, 0)));
         when(store.getMembers()).thenReturn(List.of());

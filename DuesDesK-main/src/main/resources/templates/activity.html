@@ -54,7 +54,7 @@
         <div>
             <div class="page-eyebrow">Finance</div>
             <h2 class="page-title">Activity Log</h2>
-            <p class="page-lede">Every change to members, payments, charges, rent, bills, events and settings, with the value before and after and what made the change. Deletions from the last <span th:text="${undoWindowDays}">30</span> days can be undone.</p>
+            <p class="page-lede">Every change to members, payments, charges, rent, bills, events and settings, with the value before and after and what made the change. Deletions and GreekBill imports from the last <span th:text="${undoWindowDays}">30</span> days can be undone.</p>
         </div>
         <div class="page-actions">
             <a href="/charges#greekbill" class="btn btn-fintech-outline btn-sm"><i class="bi bi-file-earmark-ruled" aria-hidden="true"></i><span>Template for Greekbill charges</span></a>
@@ -123,7 +123,7 @@
                         </span>
                         <span class="log-end">
                             <form th:if="${batch.undoable and !batch.undone}" th:action="@{/activity/{id}/undo(id=${batch.id})}" method="post"
-                                  data-undo-confirm th:attr="data-summary=${batch.summary}">
+                                  data-undo-confirm th:attr="data-summary=${batch.summary},data-effect=${batch.undoEffect}">
                                 <input type="hidden" name="back" value="/activity">
                                 <button type="submit" class="btn btn-fintech-outline btn-sm"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>Undo</span></button>
                             </form>
@@ -195,7 +195,7 @@
         document.querySelectorAll('form[data-undo-confirm]').forEach(function (form) {
             form.addEventListener('click', function (event) { event.stopPropagation(); });
             form.addEventListener('submit', function (event) {
-                if (!window.confirm('Undo this change?\n\n' + form.dataset.summary + '\n\nEverything it deleted is put back and balances return to what they were.')) {
+                if (!window.confirm('Undo this change?\n\n' + form.dataset.summary + '\n\n' + form.dataset.effect)) {
                     event.preventDefault();
                 }
             });

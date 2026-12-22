@@ -46,6 +46,34 @@ public class TextQueueController {
         return ResponseEntity.status(result.ok() ? 200 : 400).body(result);
     }
 
+    /** What was texted to one person and whether they answered. */
+    @org.springframework.web.bind.annotation.GetMapping("/text-queue/texts")
+    public TextQueueService.Conversation texts(@RequestParam String id) {
+        return service.conversation(id);
+    }
+
+    public record Reply(String id, String body) {}
+
+    @PostMapping("/text-queue/reply")
+    public ResponseEntity<Object> reply(@RequestBody Reply reply) {
+        return conversation(() -> service.reply(reply.id(), reply.body()));
+    }
+
+    @PostMapping("/text-queue/texts/{textId}/remove")
+    public ResponseEntity<Object> remove(@org.springframework.web.bind.annotation.PathVariable String textId, @RequestParam String id) {
+        return conversation(() -> service.removeText(id, textId));
+    }
+
+    private static ResponseEntity<Object> conversation(Supplier<TextQueueService.Conversation> change) {
+        try {
+            TextQueueService.Conversation result = change.get();
+            return ResponseEntity.status(result.ok() ? 200 : 400).body(result);
+        } catch (IllegalStateException e) {
+            LoggerFactory.getLogger(TextQueueController.class).error("Unable to save the text history", e);
+            return ResponseEntity.status(500).body(Map.of("ok", false, "message", "That could not be saved. Check the application log."));
+        }
+    }
+
     @PostMapping("/text-queue/template")
     public ResponseEntity<Map<String, Object>> saveTemplate(@RequestParam String template) {
         if (template.length() > TextQueueService.MAX_MESSAGE) {

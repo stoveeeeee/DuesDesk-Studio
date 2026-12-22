@@ -37,6 +37,17 @@
     .tq-template summary { cursor:pointer; font-size:12.5px; font-weight:600; color:var(--text-secondary); }
     .tq-tokens { display:flex; flex-wrap:wrap; gap:.35rem; margin:.5rem 0; }
     .tq-tokens button { cursor:pointer; font-family:inherit; }
+    .texts-head { display:flex; align-items:center; gap:.5rem; margin-bottom:.5rem; }
+    .texts-list { display:flex; flex-direction:column; gap:.5rem; max-height:15rem; overflow-y:auto; padding:.6rem; margin:0; list-style:none; background:var(--bg-subtle); border:1px solid var(--border-subtle); }
+    .texts-list li { max-width:88%; align-self:flex-end; display:grid; gap:.15rem; justify-items:end; }
+    .texts-list li.is-reply { align-self:flex-start; justify-items:start; }
+    .texts-body { padding:.45rem .65rem; font-size:12.5px; line-height:1.45; white-space:pre-line; overflow-wrap:anywhere; color:var(--text-primary); background:var(--bg-surface); border:1px solid var(--border-subtle); }
+    .is-reply .texts-body { background:var(--status-success-bg); border-color:var(--status-success-border); }
+    .texts-when { display:flex; align-items:center; gap:.35rem; font-size:11.5px; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+    .texts-when button { border:0; background:none; padding:0 .2rem; font-size:11.5px; color:var(--text-muted); text-decoration:underline; }
+    .texts-reply { display:flex; gap:.5rem; margin-top:.5rem; }
+    .texts-reply .form-control { min-width:0; }
+    .texts-reply .btn { flex:0 0 auto; }
     .tq-note { font-size:12.5px; color:var(--text-muted); }
     .tq-note.is-error { color:var(--status-danger-text); font-weight:600; }
 </style>
@@ -54,9 +65,11 @@
             <div class="tq-meta" id="tqMeta"></div>
             <div class="tq-meta" id="tqTexted"></div>
         </div>
+        <div id="tqTexts" data-texts></div>
         <div id="tqMessageField">
             <label class="form-label-fintech" for="tqMessage" id="tqMessageLabel">Message</label>
             <textarea id="tqMessage" class="form-control" rows="6" maxlength="1600"></textarea>
+            <div class="tq-meta mt-1" id="tqCredits" hidden></div>
         </div>
         <div class="tq-actions" id="tqActions">
             <a class="btn btn-fintech-primary tq-wide" id="tqOpen" href="#"><i class="bi bi-chat-dots" aria-hidden="true"></i><span id="tqOpenLabel">Open in Messages</span></a>
@@ -93,6 +106,91 @@
     </footer>
 </section>
 <script>
+/* The conversation with one person, shown in the queue and on profiles: duesDeskTexts.show(box, personId). */
+(function () {
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text) node.textContent = text;
+        return node;
+    }
+    function ask(url, options) {
+        return fetch(url, options).then(function (response) { return response.json(); })
+            .catch(function () { return { ok: false, message: 'DuesDesk did not answer. Check that it is still running, then try again.' }; });
+    }
+    function draw(box, id, data) {
+        var typed = box.querySelector('input') ? box.querySelector('input').value : '';
+        box.textContent = '';
+        var head = el('div', 'texts-head');
+        head.append(el('span', 'form-label-fintech mb-0', 'Text history'), el('span', 'badge-status badge-' + data.tone, data.status));
+        box.append(head);
+        if (!data.lines.length) return;
+        var list = el('ul', 'texts-list');
+        list.tabIndex = 0;
+        list.setAttribute('aria-label', 'Text history');
+        data.lines.forEach(function (line) {
+            var item = el('li', line.reply ? 'is-reply' : '');
+            item.append(el('div', 'texts-body', line.body || (line.reply ? 'Replied' : 'Text')));
+            var when = el('div', 'texts-when');
+            when.append(el('span', '', line.how + ' · ' + line.when));
+            var remove = el('button', '', 'Remove');
+            remove.type = 'button';
+            remove.title = 'Take this out of the history';
+            remove.addEventListener('click', function () {
+                if (remove.dataset.sure !== '1') { remove.dataset.sure = '1'; remove.textContent = 'Click again to remove'; return; }
+                change(box, id, '/text-queue/texts/' + encodeURIComponent(line.id) + '/remove?id=' + encodeURIComponent(id), { method: 'POST' });
+            });
+            when.append(remove);
+            item.append(when);
+            list.append(item);
+        });
+        box.append(list);
+        var form = el('form', 'texts-reply');
+        var input = el('input', 'form-control form-control-sm');
+        input.maxLength = 1600;
+        input.value = typed;
+        input.placeholder = 'Paste what they answered (optional)';
+        input.setAttribute('aria-label', 'What they answered');
+        var save = el('button', 'btn btn-fintech-outline btn-sm', 'Mark replied');
+        form.append(input, save);
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            save.disabled = true;
+            change(box, id, '/text-queue/reply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, body: input.value }) }, input)
+                .then(function () { save.disabled = false; });
+        });
+        var automatic = data.lines.some(function (line) { return line.how === 'Sent automatically'; });
+        box.append(form, el('div', 'tq-note mt-1', 'Replies arrive in your own Messages app. DuesDesk can\'t read them, so note them here.'
+            + (automatic ? ' Replies to texts sent automatically don\'t reach you, so ask people to answer your own number.' : '')));
+        list.scrollTop = list.scrollHeight;
+    }
+    function change(box, id, url, options, input) {
+        return ask(url, options).then(function (data) {
+            if (!data.ok) { window.duesDeskToast(data.message || 'That could not be saved.'); return; }
+            if (input) input.value = '';
+            if (box.dataset.person === id) draw(box, id, data);
+            document.querySelectorAll('[data-texted-for]').forEach(function (spot) { if (spot.dataset.textedFor === id) { spot.textContent = data.texted; spot.hidden = false; } });
+        });
+    }
+    function show(box, id) {
+        if (box.dataset.person !== id) box.textContent = '';
+        box.dataset.person = id;
+        return ask('/text-queue/texts?id=' + encodeURIComponent(id)).then(function (data) {
+            if (data.ok && box.dataset.person === id) draw(box, id, data);
+        });
+    }
+    window.duesDeskTexts = { show: show };
+    document.addEventListener('show.bs.modal', function (event) {
+        event.target.querySelectorAll('[data-texts-person]').forEach(function (box) { show(box, box.dataset.textsPerson); });
+    });
+    // A list drawn while its window was still closed had no height to scroll.
+    document.addEventListener('shown.bs.modal', function (event) {
+        event.target.querySelectorAll('.texts-list').forEach(function (list) { list.scrollTop = list.scrollHeight; });
+    });
+    document.addEventListener('duesdesk:texted', function (event) {
+        document.querySelectorAll('[data-person]').forEach(function (box) { if (box.dataset.person === event.detail.id) show(box, event.detail.id); });
+    });
+})();
 (function () {
     function $(id) { return document.getElementById(id); }
     var drawer = $('textQueue'), message = $('tqMessage'), template = $('tqTemplateText'), status = $('tqStatus'), next = $('tqNext');
@@ -172,6 +270,30 @@
         if (on) $('tqQr').scrollIntoView({ block: 'nearest' });
     }
 
+    // Counts the way TextCredits.java does, so the two must change together.
+    var PLAIN = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà', DOUBLE = '^{}\\[~]|€';
+    function creditsFor(text) {
+        if (!text.trim()) return 0;
+        var size = 0;
+        for (var i = 0; i < text.length; i++) {
+            if (PLAIN.indexOf(text[i]) !== -1) size++;
+            else if (DOUBLE.indexOf(text[i]) !== -1) size += 2;
+            else return text.length <= 70 ? 1 : Math.ceil(text.length / 67);
+        }
+        return size <= 160 ? 1 : Math.ceil(size / 153);
+    }
+    function showCredits() {
+        var box = $('tqCredits');
+        box.hidden = !queue.autoSend;
+        if (box.hidden) return;
+        var one = creditsFor(message.value), waiting = 0, total = 0;
+        state.forEach(function (item, i) { if (!item.logged) { waiting++; total += i === at ? one : creditsFor(textFor(i)); } });
+        var left = queue.creditsLeft, known = left !== null && left !== undefined;
+        box.textContent = 'Sending automatically uses about ' + one + (one === 1 ? ' credit' : ' credits')
+            + (waiting > 1 ? ', ' + total + ' for all ' + waiting : '') + (known ? '. ' + left.toLocaleString('en-US') + ' left.' : '.');
+        box.classList.toggle('text-danger', known && left < (waiting > 1 ? total : one));
+    }
+
     /** Everything that depends on the words in the message box. */
     function syncLinks() {
         var person = queue.recipients[at], empty = !message.value.trim();
@@ -180,12 +302,13 @@
             button.classList.toggle('disabled', empty);
             if (button.tagName === 'BUTTON') button.disabled = empty; else button.setAttribute('aria-disabled', String(empty));
         });
+        showCredits();
         drawQr();
     }
 
     function render() {
         var total = queue.recipients.length, finished = at >= total;
-        ['tqPerson', 'tqMessageField', 'tqActions'].forEach(function (id) { $(id).hidden = finished; });
+        ['tqPerson', 'tqTexts', 'tqMessageField', 'tqActions'].forEach(function (id) { $(id).hidden = finished; });
         $('tqTemplate').hidden = finished || queue.recipients[at].message !== null;
         $('tqBack').hidden = total < 2;
         $('tqBack').disabled = at === 0;
@@ -205,6 +328,7 @@
         $('tqName').textContent = person.name;
         $('tqMeta').textContent = [person.phone, person.amountDue !== '$0.00' ? person.amountDue : '', person.reason].filter(Boolean).join(' · ');
         $('tqTexted').textContent = /^Texted/.test(person.texted || '') ? person.texted : person.texted && person.texted !== 'Never' ? 'Last texted ' + person.texted : 'Not texted yet';
+        window.duesDeskTexts.show($('tqTexts'), person.id);
         message.value = textFor(at);
         next.textContent = total === 1 ? 'Mark Sent' : at === total - 1 ? 'Mark Sent & Finish' : 'Mark Sent & Next';
         $('tqAuto').hidden = !queue.autoSend;
@@ -286,6 +410,7 @@
         return post('/text-queue/send', payload(i, 'SENT')).then(function (result) {
             if (result.ok && queue === mine) logged(i, result.message); // The panel may have been closed meanwhile.
             if (result.credits) credits = result.credits;
+            if (result.creditsLeft !== null && result.creditsLeft !== undefined && queue === mine) queue.creditsLeft = result.creditsLeft;
             return result;
         });
     }

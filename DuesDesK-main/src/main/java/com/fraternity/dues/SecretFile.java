@@ -86,10 +86,17 @@ class SecretFile {
         writeOwnerOnly(file.get(), mapper.writeValueAsString(saved));
     }
 
+    /** Saves only the details, for a service that needs no secret. Drops a secret saved earlier. */
+    synchronized void saveWithoutSecret(ObjectNode details) throws Exception {
+        ObjectNode saved = mapper.createObjectNode().put("v", 1);
+        saved.setAll(details);
+        writeOwnerOnly(file.get(), mapper.writeValueAsString(saved));
+    }
+
     /** The saved secret, or null when none is saved. The caller should wipe the returned array. */
     synchronized char[] open() throws Exception {
         ObjectNode saved = read();
-        if (saved == null) return null;
+        if (saved == null || !saved.has("data")) return null;
         byte[] iv = Base64.getDecoder().decode(saved.path("iv").asText(""));
         byte[] sealed = Base64.getDecoder().decode(saved.path("data").asText(""));
         byte[] plain;

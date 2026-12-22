@@ -86,7 +86,7 @@ class FlowReportServiceTest {
 
     @Test
     void pdfHasTitleTotalsAndPagesForLongTables() throws Exception {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         List<PaymentRecord> payments = new ArrayList<>();
         for (int i = 1; i <= 60; i++) payments.add(new PaymentRecord("2026-10-" + String.format("%02d", (i % 28) + 1), 10, "Dues " + i));
         Member member = new Member("m1", "Jordan Hayes", "555", 0, 0, 0, "Paid in Full", "Never", false);
@@ -152,7 +152,7 @@ class FlowReportServiceTest {
 
     /** Two dues payments (Oct + Sep), a manual outflow, a month-only import, an undated import and a reconciled row. */
     private static Store store() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("m1", "Jordan Hayes", "555", 0, 0, 0, "Paid in Full", "Never", false);
         member.setPaymentHistory(List.of(
                 new PaymentRecord("2026-10-03", 120, "October dues"),

@@ -224,21 +224,30 @@ public class SmsService {
     }
 
     /** Notes when someone was texted: the display text, and the time ({@code at}), which is null for a simulated text. */
-    private interface Texted { void at(String shown, String at); }
+    private interface Texted {
+        void at(String shown, String at);
+        String personId();
+    }
 
     private static Texted texted(Member member, List<PaymentInstallment> about) {
-        return (shown, at) -> {
-            member.setLastTextedDate(shown);
-            if (at == null) return;
-            member.setLastRemindedAt(at);
-            about.forEach(item -> item.setLastRemindedAt(at));
+        return new Texted() {
+            @Override public void at(String shown, String at) {
+                member.setLastTextedDate(shown);
+                if (at == null) return;
+                member.setLastRemindedAt(at);
+                about.forEach(item -> item.setLastRemindedAt(at));
+            }
+            @Override public String personId() { return member.getId(); }
         };
     }
 
     private static Texted texted(Resident resident) {
-        return (shown, at) -> {
-            resident.setLastTextedDate(shown);
-            if (at != null) resident.setLastRemindedAt(at);
+        return new Texted() {
+            @Override public void at(String shown, String at) {
+                resident.setLastTextedDate(shown);
+                if (at != null) resident.setLastRemindedAt(at);
+            }
+            @Override public String personId() { return resident.getId(); }
         };
     }
 
@@ -257,7 +266,11 @@ public class SmsService {
         SmsProvider.Result sent = provider.sendSms(phoneNumber, body);
         last = sent;
         synchronized (store) {
-            if (sent.ok()) markTexted.at(now, LocalDateTime.now().withNano(0).toString());
+            if (sent.ok()) {
+                String at = LocalDateTime.now().withNano(0).toString();
+                markTexted.at(now, at);
+                store.addText(new TextMessage(java.util.UUID.randomUUID().toString(), markTexted.personId(), at, false, body, provider.name().toUpperCase(java.util.Locale.ROOT) + " LIVE"));
+            }
             store.addSmsLog(sent.ok() ? new SmsLog(now, name, phoneNumber, body, provider.name().toUpperCase(java.util.Locale.ROOT) + " LIVE")
                     : new SmsLog(now, name, phoneNumber, "ERROR: " + sent.message(), "FAILED"));
         }
@@ -277,6 +290,26 @@ public class SmsService {
         if (!ok && stop) return " It stopped early: " + message.replaceFirst("^Not sent: ", "");
         if (stop) return " That used the last Textbelt credit, so any texts after it were not sent.";
         return quotaRemaining == null ? "" : " " + TextbeltSmsProvider.credits(quotaRemaining) + ".";
+    }
+
+    /** Credits left with the texting service, or null when none is on or it has not said yet. */
+    public Credits credits() {
+        SmsProvider.Quota quota = isLiveConfigured() ? provider.lastQuota() : null;
+        return quota == null ? null : new Credits(quota.remaining(), store.getSettings().lowCreditWarning());
+    }
+
+    public record Credits(int left, int warnAt) {
+        public boolean isLow() { return left <= warnAt; }
+        /** "38 Textbelt credits left". */
+        public String getLabel() { return (isLow() && left > 0 ? "Only " : "") + TextbeltSmsProvider.credits(left); }
+    }
+
+    /** Asks the service about credits when the last answer is over an hour old, so a warning doesn't wait for a text to fail. */
+    @org.springframework.scheduling.annotation.Scheduled(initialDelayString = "${sms.credit-check.delay:15000}", fixedDelay = 300_000)
+    public void refreshCredits() {
+        if (!isLiveConfigured()) return;
+        SmsProvider.Quota quota = provider.lastQuota();
+        if (quota == null || quota.at().isBefore(LocalDateTime.now().minusHours(1))) provider.checkQuota();
     }
 
     /** True when an SMS provider is on. The text queue works either way. */
