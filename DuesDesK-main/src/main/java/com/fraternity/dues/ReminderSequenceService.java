@@ -85,9 +85,9 @@ public class ReminderSequenceService {
                         charge.getDescription() == null || charge.getDescription().isBlank() ? "Dues charge" : charge.getDescription());
             }
         }
-        for (PaymentInstallment installment : member.getInstallments() == null ? List.<PaymentInstallment>of() : member.getInstallments()) {
+        for (PaymentInstallment installment : PaymentPlans.collectible(member)) {
             LocalDate due = parse(installment.getDueDate());
-            if (due == null || installment.isPaid()) continue;
+            if (due == null) continue;
             if (best == null || due.isBefore(best.dueDate())) {
                 best = new Anchor("installment:" + installment.getId(), due, installment.getRemainingAmount(),
                         installment.getDescription() == null || installment.getDescription().isBlank()
@@ -95,6 +95,7 @@ public class ReminderSequenceService {
             }
         }
         if (best != null) return best;
+        if (PaymentPlans.isPaused(member)) return null; // the balance is covered by a plan the treasurer put on hold
         if (Money.positive(member.getPastDueBalance())) {
             LocalDate since = parse(member.getPastDueSince());
             if (since == null) since = today;

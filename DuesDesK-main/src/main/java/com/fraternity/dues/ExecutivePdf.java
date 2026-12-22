@@ -691,7 +691,7 @@ final class ExecutivePdf {
     static String safe(String value) {
         if (value == null) return "";
         return Normalizer.normalize(value, Normalizer.Form.NFKD).replaceAll("\\p{M}", "")
-                .replaceAll("[^\\x20-\\x7E]", "?");
+                .replaceAll("[^\\x20-\\x7E\u2022]", "?");
     }
 
     /** The chapter name for a letterhead; blank when settings are unavailable (unit tests mock the store). */

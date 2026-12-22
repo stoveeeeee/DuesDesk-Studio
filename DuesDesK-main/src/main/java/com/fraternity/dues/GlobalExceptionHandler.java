@@ -15,12 +15,17 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ModelAndView uploadTooLarge(MaxUploadSizeExceededException exception) {
-        log.warn("Rejected upload exceeding configured size limit", exception);
+    public ModelAndView uploadTooLarge(MaxUploadSizeExceededException exception, jakarta.servlet.http.HttpServletRequest request) {
+        log.warn("Rejected upload exceeding configured size limit: {}", exception.getMessage());
+        if (request != null && "/finance/reimbursements".equals(request.getRequestURI())) {
+            // A chair receipt: back to the budgets with the reason, like any other rejected receipt.
+            org.springframework.web.servlet.support.RequestContextUtils.getOutputFlashMap(request).put("toast", Store.RECEIPT_TOO_LARGE);
+            return new ModelAndView("redirect:/chair-budgeting");
+        }
         ModelAndView page = new ModelAndView("error");
         page.setStatus(HttpStatus.PAYLOAD_TOO_LARGE);
         page.addObject("errorTitle", "Upload too large");
-        page.addObject("errorMessage", "CSV uploads are limited to 5 MB. Choose a smaller file and try again.");
+        page.addObject("errorMessage", "Uploads are limited to 5 MB. Choose a smaller file and try again.");
         return page;
     }
 

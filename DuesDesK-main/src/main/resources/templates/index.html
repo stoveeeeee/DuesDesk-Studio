@@ -9,6 +9,11 @@
     <link href="/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
     <style>
 /* Dues page: only what the shared design system does not already provide */
+        .row-pills { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .4rem; }
+        .plan-card { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .9rem 1rem; color: inherit; text-decoration: none; transition: border-color .12s ease, background-color .12s ease; }
+        .plan-card:hover { border-color: var(--btn-primary-bg); background: var(--bg-hover); }
+        .plan-card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+        .plan-card-main { display: flex; flex-direction: column; gap: .45rem; flex: 1 1 auto; min-width: 0; }
         .tone-emerald { background-color: var(--status-success-bg); color: var(--status-success-text); }
         .tone-blue { background-color: var(--status-info-bg); color: var(--btn-primary-bg); }
         .tone-rose { background-color: var(--status-danger-bg); color: var(--status-danger-text); }
@@ -485,6 +490,7 @@
                                 <span class="badge-status"
                                       th:classappend="${m.pastDueBalance > 0 ? 'badge-delinquent' : (m.status == 'Paid in Full' ? 'badge-paid' : 'badge-plan')}"
                                       th:text="${m.pastDueBalance > 0 ? 'Past due' : (m.status == 'Paid in Full' ? 'Paid' : (m.status == 'Payment Plan' ? 'Payment plan' : m.status))}"></span>
+                                <button th:replace="~{fragments :: statusPill(${m})}"></button>
                                 <span class="remind-actions" th:if="${reminderTexts.containsKey(m.id)}" role="group" th:attr="aria-label='Send ' + ${m.name} + ' a reminder'">
                                     <button type="button" class="btn btn-ghost btn-sm" data-reminder-action="email" title="Open in Email"
                                             th:attr="data-reminder-text=${reminderTexts[m.id]},data-email=${m.email},data-subject='Dues reminder for ' + ${m.name},aria-label='Email ' + ${m.name} + ' a reminder'"><i class="bi bi-envelope" aria-hidden="true"></i></button>
@@ -492,7 +498,15 @@
                                             th:attr="data-reminder-text=${reminderTexts[m.id]},data-phone=${m.phoneNumber},aria-label='Text ' + ${m.name} + ' a reminder from your Messages app'"><i class="bi bi-chat-dots" aria-hidden="true"></i></button>
                                     <button type="button" class="btn btn-ghost btn-sm" data-reminder-action="copy" title="Copy reminder"
                                             th:attr="data-reminder-text=${reminderTexts[m.id]},aria-label='Copy the reminder for ' + ${m.name}"><i class="bi bi-clipboard" aria-hidden="true"></i></button>
-                                </span>                            </td>
+                                </span>
+                                <div class="row-pills" th:if="${planViews != null and planViews[m.id] != null and planViews[m.id].active}">
+                                    <a th:with="plan=${planViews[m.id]}"
+                                       class="status-pill plan-pill" th:classappend="'badge-' + ${plan.tone}" th:href="@{/members/{id}/plan(id=${m.id})}"
+                                       th:title="'Open the payment plan for ' + ${m.name} + ': ' + ${plan.paidCount} + ' of ' + ${plan.count} + ' paid'">
+                                        <i class="bi" th:classappend="${plan.paused} ? 'bi-pause-circle' : (${plan.recurring} ? 'bi-arrow-repeat' : 'bi-calendar-check')" aria-hidden="true"></i>
+                                        <span th:text="${plan.label} + ' · ' + (${plan.paused} ? 'Paused' : ((${plan.overdueCount} > 0 ? 'Overdue ' : 'Next ') + ${plan.nextDueText}))"></span></a>
+                                </div>
+                            </td>
                             <td class="text-muted small tabular-nums" th:text="${m.lastTextedDate}"></td>
                             <td class="text-center">
                                 <div class="dropdown table-actions-menu">
@@ -508,6 +522,7 @@
                                             <button type="submit" class="dropdown-item"
                                                     th:text="${m.muteReminders ? 'Unmute' : 'Mute'}"></button>
                                         </form>
+                                        <a class="dropdown-item" th:href="@{/members/{id}/plan(id=${m.id})}">Payment plan</a>
                                         <button type="button" class="dropdown-item" data-bs-toggle="modal"
                                                 th:attr="data-bs-target=|#editMember-${m.id}|">Edit</button>
                                         <form th:action="@{/delete-member/{id}(id=${m.id})}" method="post"
@@ -564,7 +579,10 @@
                                 <div>
                                     <h2 class="modal-title fs-5" th:id="|paymentHistoryTitle-${m.id}|"
                                         th:text="${m.name} + ' - Payment History'"></h2>
-                                    <p class="section-subtitle mt-1" th:text="${m.phoneNumber}"></p>
+                                    <div class="d-flex align-items-center flex-wrap gap-2 mt-1">
+                                        <button th:replace="~{fragments :: statusPill(${m})}"></button>
+                                        <span class="section-subtitle" th:text="${m.phoneNumber}"></span>
+                                    </div>
                                 </div>
                                 <div class="d-flex align-items-center gap-2 ms-auto">
                                     <button type="button" class="btn btn-sm btn-fintech-outline" data-open-edit-profile
@@ -576,19 +594,19 @@
                             </div>
                             <div class="modal-body">
                                 <div class="row g-2 mb-4" aria-label="Member account summary">
-                                    <div class="col-6 col-md-3">
+                                    <div class="col-6 col-md-4">
                                         <div class="sub-card p-2 h-100">
                                             <div class="small text-muted">Current balance</div>
                                             <div class="fw-semibold tabular-nums" th:text="'$' + ${#numbers.formatDecimal(m.totalOwed, 1, 'COMMA', 2, 'POINT')}"></div>
                                         </div>
                                     </div>
-                                    <div class="col-6 col-md-3">
+                                    <div class="col-6 col-md-4">
                                         <div class="sub-card p-2 h-100">
                                             <div class="small text-muted">Past due</div>
                                             <div class="fw-semibold tabular-nums" th:text="'$' + ${#numbers.formatDecimal(m.pastDueBalance, 1, 'COMMA', 2, 'POINT')}"></div>
                                         </div>
                                     </div>
-                                    <div class="col-6 col-md-3">
+                                    <div class="col-6 col-md-4">
                                         <div class="sub-card p-2 h-100">
                                             <div class="small text-muted">Next due</div>
                                             <div class="fw-semibold" th:text="${accountSummaries[m.id].nextDueDate != null ? accountSummaries[m.id].nextDueDate : 'No scheduled due date'}"></div>
@@ -597,23 +615,30 @@
                                                  th:text="'$' + ${#numbers.formatDecimal(accountSummaries[m.id].nextDueAmount, 1, 'COMMA', 2, 'POINT')}"></div>
                                         </div>
                                     </div>
-                                    <div class="col-6 col-md-3">
-                                        <div class="sub-card p-2 h-100">
-                                            <div class="small text-muted">Payment-plan progress</div>
-                                            <div class="fw-semibold" th:if="${accountSummaries[m.id].installmentCount == 0}">No installments</div>
-                                            <div class="fw-semibold tabular-nums" th:unless="${accountSummaries[m.id].installmentCount == 0}"
-                                                 th:text="'$' + ${#numbers.formatDecimal(accountSummaries[m.id].installmentPaidAmount, 1, 'COMMA', 2, 'POINT')} + ' of $' + ${#numbers.formatDecimal(accountSummaries[m.id].installmentTotalAmount, 1, 'COMMA', 2, 'POINT')} + ' paid'"></div>
-                                            <div class="small text-muted" th:if="${accountSummaries[m.id].installmentCount > 0}"
-                                                 th:text="${accountSummaries[m.id].installmentsPaid} + ' of ' + ${accountSummaries[m.id].installmentCount} + ' installments complete'"></div>
-                                            <div class="progress-slim mt-2" th:if="${accountSummaries[m.id].installmentTotalAmount > 0}"
-                                                 th:with="planPct=${accountSummaries[m.id].installmentPaidAmount * 100 / accountSummaries[m.id].installmentTotalAmount}">
-                                                <div class="progress-fill tone-success" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-                                                     th:attr="aria-valuenow=${planPct > 100 ? 100 : planPct},aria-label='Payment-plan progress'"
-                                                     th:style="'width: ' + ${planPct > 100 ? 100 : planPct} + '%;'"></div>
-                                            </div>
-                                        </div>
-                                    </div>
                                 </div>
+                                <th:block th:if="${planViews != null and planViews[m.id] != null}" th:with="plan=${planViews[m.id]}">
+                                <a th:if="${plan.exists()}" class="sub-card plan-card mb-4" th:href="@{/members/{id}/plan(id=${m.id})}"
+                                   th:attr="aria-label='Open the payment plan for ' + ${m.name}">
+                                    <span class="plan-card-main">
+                                        <span class="d-flex align-items-center flex-wrap gap-2">
+                                            <span class="fw-semibold text-dark">Payment plan</span>
+                                            <span class="status-pill badge-neutral"><i class="bi" th:classappend="${plan.recurring} ? 'bi-arrow-repeat' : 'bi-calendar-check'" aria-hidden="true"></i><span th:text="${plan.label}"></span></span>
+                                            <span class="badge-status" th:classappend="'badge-' + ${plan.tone}" th:text="${plan.status}"></span>
+                                        </span>
+                                        <span class="small text-muted tabular-nums" th:if="${plan.active}"
+                                              th:text="(${plan.paused} ? 'On hold since ' + ${plan.pausedOn} : (${plan.overdueCount} > 0 ? 'Overdue since ' : 'Next due ') + ${plan.nextDueText}) + ' · $' + ${#numbers.formatDecimal(plan.nextAmount, 1, 'COMMA', 2, 'POINT')}"></span>
+                                        <span class="progress-slim"><span class="progress-fill tone-success d-block" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Payment plan progress"
+                                              th:attr="aria-valuenow=${plan.percent}" th:style="'width: ' + ${plan.percent} + '%;'"></span></span>
+                                        <span class="small text-muted tabular-nums" th:text="${plan.paidCount} + ' of ' + ${plan.count} + ' paid · $' + ${#numbers.formatDecimal(plan.paid, 1, 'COMMA', 2, 'POINT')} + ' of $' + ${#numbers.formatDecimal(plan.total, 1, 'COMMA', 2, 'POINT')}"></span>
+                                    </span>
+                                    <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                                </a>
+                                <a th:if="${!plan.exists() and m.totalOwed > 0}" class="sub-card plan-card mb-4" th:href="@{/members/{id}/plan(id=${m.id})}">
+                                    <span class="plan-card-main"><span class="fw-semibold text-dark">Set up a payment plan</span>
+                                        <span class="small text-muted">Split this balance into weekly, biweekly, monthly or custom installments.</span></span>
+                                    <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                                </a>
+                                </th:block>
                                 <section class="sub-card p-3 mb-4">
                                     <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
                                         <div>
@@ -797,19 +822,17 @@
                                         <hr class="my-4">
                                         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                                             <div>
-                                                <h3 class="section-title mb-1">Payment plan installments</h3>
-                                                <p class="section-subtitle">Payments apply to the earliest unpaid installment automatically.</p>
+                                                <h3 class="section-title mb-1">Payment plan</h3>
+                                                <p class="section-subtitle mb-0" th:if="${planViews != null and planViews[m.id] != null}" th:with="plan=${planViews[m.id]}"
+                                                   th:text="${plan.active} ? ${plan.label} + ' · ' + ${plan.status} : (${plan.complete} ? 'The last plan is paid off.' : 'No payment plan yet.')"></p>
                                             </div>
-                                            <div class="d-flex gap-2">
+                                            <div class="d-flex flex-wrap gap-2">
+                                                <a class="btn btn-sm btn-fintech-primary" th:href="@{/members/{id}/plan(id=${m.id})}">
+                                                    <i class="bi bi-calendar2-week me-1" aria-hidden="true"></i>Open payment plan</a>
                                                 <a class="btn btn-sm btn-outline-primary desktop-document" data-document-type="statement-pdf"
                                                    th:attr="data-member-id=${m.id}" th:href="@{/members/{id}/statement.pdf(id=${m.id})}">PDF statement</a>
                                                 <a class="btn btn-sm btn-outline-secondary desktop-document" data-document-type="statement-csv"
                                                    th:attr="data-member-id=${m.id}" th:href="@{/members/{id}/statement.csv(id=${m.id})}">CSV statement</a>
-                                                <a class="btn btn-sm btn-fintech-primary desktop-document" data-document-type="agreement"
-                                                   th:if="${!#lists.isEmpty(m.installments)}"
-                                                   th:attr="data-member-id=${m.id}" th:href="@{/members/{id}/agreement.pdf(id=${m.id})}"
-                                                   title="A printable payment plan agreement with the schedule, policies and signature lines">
-                                                    <i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>Generate agreement</a>
                                             </div>
                                         </div>
                                         <div class="small mb-2 d-flex flex-wrap align-items-center gap-1" th:if="${!m.recognizedPayerAliases.isEmpty()}">
@@ -822,34 +845,6 @@
                                                 </button>
                                             </form>
                                         </div>
-                                        <div th:if="${#lists.isEmpty(m.installments)}" class="small text-muted mb-2">No custom installments scheduled. Create a schedule below if this member is paying in installments.</div>
-                                        <div th:each="installment : ${m.installments}" class="d-flex justify-content-between align-items-center gap-2 small sub-card p-2 mb-1">
-                                            <span>
-                                                <span th:text="${installment.dueDate + ' · ' + installment.description}"></span>
-                                                <span class="badge rounded-pill ms-1"
-                                                      th:classappend="${installment.paid ? ' text-bg-success' : (installment.overdue ? ' text-bg-danger' : (installment.dueDate == today ? ' text-bg-warning' : ' text-bg-primary'))}"
-                                                      th:text="${installment.paid ? 'Paid' : (installment.overdue ? 'Past due' : (installment.dueDate == today ? 'Due today' : 'Upcoming'))}"></span>
-                                            </span>
-                                            <span class="text-nowrap" th:text="'$' + ${#numbers.formatDecimal(installment.remainingAmount, 1, 'COMMA', 2, 'POINT')} + ' remaining'"></span>
-                                            <form th:if="${!installment.paid}" th:action="@{/members/{id}/installments/{installmentId}/remove(id=${m.id},installmentId=${installment.id})}"
-                                                  method="post" class="m-0" th:attr="data-confirm-installment=${installment.description},data-remaining=${installment.remainingAmount},data-due-date=${installment.dueDate}">
-                                                <button type="submit" class="btn btn-sm btn-outline-danger py-0" data-loading-label="Removing…">Remove</button>
-                                            </form>
-                                        </div>
-                                        <form th:action="@{/members/{id}/installments(id=${m.id})}" method="post" class="installment-form mt-3" data-duplicate-guard>
-                                            <div class="installment-rows">
-                                                <div class="row g-2 align-items-end installment-row mb-2">
-                                                    <div class="col-12 col-md-4"><label class="form-label-fintech">Due date</label><input type="date" name="dueDates" class="form-control form-control-sm" required></div>
-                                                    <div class="col-12 col-md-3"><label class="form-label-fintech">Amount</label><input type="number" name="amounts" min="0.01" step="0.01" class="form-control form-control-sm" required></div>
-                                                    <div class="col-12 col-md-5"><label class="form-label-fintech">Description</label><input type="text" name="descriptions" value="Payment plan installment" maxlength="120" class="form-control form-control-sm" required></div>
-                                                </div>
-                                            </div>
-                                            <div class="d-flex gap-2">
-                                                <button type="button" class="btn btn-sm btn-outline-secondary add-installment-row">Add installment</button>
-                                                <button type="submit" class="btn btn-sm btn-primary" data-loading-label="Saving plan…">Save plan</button>
-                                            </div>
-                                            <div class="form-text">The sum of new installments must not exceed the member's current balance.</div>
-                                        </form>
                                     </div>
                                 </div>
                             </div>
@@ -1089,14 +1084,13 @@
         // 1. Client-side Roster Filtering & Search
         const searchInput = document.getElementById('memberSearchInput');
         const filterButtons = document.querySelectorAll('.filter-pill[data-filter]');
-        const rows = document.querySelectorAll('.member-row');
         let activeFilter = 'ALL';
 
         const filterCount = document.getElementById('rosterFilterCount');
         function applyFilters() {
             const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
             if (filterCount) filterCount.textContent = String((activeFilter === 'ALL' ? 0 : 1) + (query ? 1 : 0));
-            rows.forEach(row => {
+            document.querySelectorAll('.member-row').forEach(row => {
                 const status = row.getAttribute('data-status') || '';
                 const name = (row.querySelector('.member-name')?.textContent || '').toLowerCase();
                 const phone = (row.querySelector('.member-phone')?.textContent || '').toLowerCase();
@@ -1187,6 +1181,77 @@
                 if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
                 showRosterGroup(pill.dataset.rosterGroup);
+            });
+        });
+
+        // A status change moves someone between rosters, so everything that counts or lists members is read again from the
+        // server and swapped in: the figures, Needs attention, the rows, the pagers and the text recipients. Filters,
+        // search, scroll position and any open window stay as they are.
+        function swap(fresh, selector) {
+            const now = document.querySelector(selector), next = fresh.querySelector(selector);
+            if (now && next) { now.innerHTML = next.innerHTML; if (window.duesDeskEnhanceControls) window.duesDeskEnhanceControls(now); }
+        }
+        let refreshTurn = 0;
+        document.addEventListener('duesdesk:member-status', function (event) {
+            const memberId = event.detail.memberId;
+            const editSelect = document.getElementById('roster-' + memberId);
+            if (editSelect) {
+                editSelect.value = event.detail.status;
+                editSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            const turn = ++refreshTurn;
+            fetch(window.location.pathname + window.location.search, { headers: { 'Accept': 'text/html' }, cache: 'no-store' }).then(function (response) {
+                if (!response.ok) throw new Error('refresh failed');
+                return response.text();
+            }).then(function (html) {
+                if (turn !== refreshTurn) return;
+                const fresh = new DOMParser().parseFromString(html, 'text/html');
+                const group = (rosterPills.find(function (pill) { return pill.classList.contains('active'); }) || { dataset: {} }).dataset.rosterGroup;
+                swap(fresh, '.kpi-bento');
+                swap(fresh, 'section[aria-labelledby="attentionTitle"]');
+                swap(fresh, '#rosterTable tbody');
+                const summary = document.getElementById('duesSummaryText'), freshSummary = fresh.getElementById('duesSummaryText');
+                if (summary && freshSummary) summary.value = freshSummary.value;
+                rosterPills.forEach(function (pill) {
+                    const next = fresh.querySelector('a[data-roster-group="' + pill.dataset.rosterGroup + '"]');
+                    if (!next) return;
+                    Object.assign(pill.dataset, next.dataset);
+                    pill.querySelector('.seg-count').textContent = next.dataset.count;
+                });
+                document.querySelectorAll('.card-head [data-roster-part]').forEach(function (part) {
+                    const next = fresh.querySelector('.card-head [data-roster-part="' + part.dataset.rosterPart + '"]');
+                    if (next) part.textContent = next.textContent;
+                });
+                document.querySelectorAll('nav[data-roster-part]').forEach(function (pager) { pager.remove(); });
+                const container = document.querySelector('.roster-table-container');
+                Array.from(fresh.querySelectorAll('nav[data-roster-part]')).reverse().forEach(function (pager) { container.after(document.adoptNode(pager)); });
+                // Someone who moved onto this page brings their profile and edit windows along.
+                const lastModal = Array.from(document.querySelectorAll('[id^="editMember-"]')).pop();
+                fresh.querySelectorAll('[id^="paymentHistory-"], [id^="editMember-"]').forEach(function (modal) {
+                    if (document.getElementById(modal.id)) return;
+                    const added = document.adoptNode(modal);
+                    if (lastModal) lastModal.after(added); else document.getElementById('duesLedgerView').after(added);
+                    if (window.duesDeskEnhanceControls) window.duesDeskEnhanceControls(added);
+                });
+                const recipients = document.getElementById('statusMessageStatus');
+                if (recipients) {
+                    fresh.querySelectorAll('#statusMessageStatus option').forEach(function (option) {
+                        const now = Array.from(recipients.options).find(function (item) { return item.value === option.value; });
+                        if (now) { now.dataset.recipientCount = option.dataset.recipientCount; now.textContent = option.textContent; }
+                    });
+                    recipients.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                if (group) showRosterGroup(group);
+                applyFilters();
+                if (window.duesDeskEnhance) window.duesDeskEnhance();
+                if (document.activeElement === document.body) {
+                    const pill = Array.from(document.querySelectorAll('#rosterTable [data-status-switch]')).find(function (item) { return item.dataset.memberId === memberId && item.offsetParent; });
+                    const target = pill || rosterPills.find(function (item) { return item.classList.contains('active'); });
+                    if (target) target.focus({ preventScroll: true });
+                }
+            }).catch(function () {
+                if (window.duesDeskRememberScroll) window.duesDeskRememberScroll();
+                window.location.reload();
             });
         });
 
@@ -1374,23 +1439,24 @@
             if (document.readyState === 'complete') start(); else window.addEventListener('load', start, { once: true });
         })();
 
-        document.querySelectorAll('[data-open-edit-profile]').forEach(function (button) {
-            button.addEventListener('click', function () {
-                const profileModal = document.querySelector(button.dataset.profileModal);
-                const editModal = document.querySelector(button.dataset.editModal);
-                if (!profileModal || !editModal || !window.bootstrap) return;
+        // Rows and member windows can be swapped in after load, so their buttons are handled from the document.
+        document.addEventListener('click', function (event) {
+            const button = event.target.closest('[data-open-edit-profile]');
+            if (!button) return;
+            const profileModal = document.querySelector(button.dataset.profileModal);
+            const editModal = document.querySelector(button.dataset.editModal);
+            if (!profileModal || !editModal || !window.bootstrap) return;
 
-                const openEditor = function () {
-                    window.bootstrap.Modal.getOrCreateInstance(editModal).show();
-                };
-                const activeProfile = window.bootstrap.Modal.getInstance(profileModal);
-                if (profileModal.classList.contains('show') && activeProfile) {
-                    profileModal.addEventListener('hidden.bs.modal', openEditor, { once: true });
-                    activeProfile.hide();
-                } else {
-                    openEditor();
-                }
-            });
+            const openEditor = function () {
+                window.bootstrap.Modal.getOrCreateInstance(editModal).show();
+            };
+            const activeProfile = window.bootstrap.Modal.getInstance(profileModal);
+            if (profileModal.classList.contains('show') && activeProfile) {
+                profileModal.addEventListener('hidden.bs.modal', openEditor, { once: true });
+                activeProfile.hide();
+            } else {
+                openEditor();
+            }
         });
 
         // Member charges & discounts: the type switch relabels the form; a saved charge fills it in.
@@ -1437,65 +1503,29 @@
                 }
             });
         }
-        document.querySelectorAll('[data-confirm-member]').forEach(function (form) {
-            form.addEventListener('submit', function (event) {
-                const name = form.dataset.confirmMember;
-                const balance = Number(form.dataset.balance || 0).toFixed(2);
-                const pastDue = Number(form.dataset.pastDue || 0).toFixed(2);
-                if (!window.confirm('Delete ' + name + ' from the active save?\n\nCurrent balance: $' + balance +
-                    '\nPast due: $' + pastDue + '\nThis also removes the member account and its payment/charge history.')) {
-                    event.preventDefault();
-                }
-            });
-        });
-        document.querySelectorAll('[data-confirm-installment]').forEach(function (form) {
-            form.addEventListener('submit', function (event) {
-                const amount = Number(form.dataset.remaining || 0).toFixed(2);
-                if (!window.confirm('Remove installment "' + form.dataset.confirmInstallment + '" due ' +
-                    form.dataset.dueDate + ' with $' + amount + ' remaining from the payment plan?')) {
-                    event.preventDefault();
-                }
-            });
-        });
-        document.querySelectorAll('[data-send-dues-name]').forEach(function (form) {
-            form.addEventListener('submit', function (event) {
+        // Capture phase: the question comes before the button turns into a spinner.
+        document.addEventListener('submit', function (event) {
+            const form = event.target;
+            let question = null;
+            if (form.dataset.confirmMember !== undefined) {
+                question = 'Delete ' + form.dataset.confirmMember + ' from the active save?\n\nCurrent balance: $' +
+                    Number(form.dataset.balance || 0).toFixed(2) + '\nPast due: $' + Number(form.dataset.pastDue || 0).toFixed(2) +
+                    '\nThis also removes the member account and its payment/charge history.';
+            } else if (form.dataset.sendDuesName !== undefined) {
                 const live = form.dataset.live === 'true' ? 'Real SMS will be sent through Twilio.' : 'SMS simulation mode is active.';
-                if (!window.confirm('Send a dues reminder to ' + form.dataset.sendDuesName + ' (' + form.dataset.phone +
+                question = 'Send a dues reminder to ' + form.dataset.sendDuesName + ' (' + form.dataset.phone +
                     ')?\n\nBalance: $' + Number(form.dataset.balance || 0).toFixed(2) +
                     '\nPast due: $' + Number(form.dataset.pastDue || 0).toFixed(2) +
-                    '\nSMS allowance remaining today: ' + form.dataset.smsRemaining + '\n' + live)) {
-                    event.preventDefault();
-                }
-            });
-        });
-        document.querySelectorAll('.installment-form').forEach(function (form) {
-            form.querySelector('.add-installment-row').addEventListener('click', function () {
-                const rows = form.querySelector('.installment-rows');
-                const row = rows.querySelector('.installment-row').cloneNode(true);
-                row.querySelector('[name="dueDates"]').value = '';
-                row.querySelector('[name="amounts"]').value = '';
-                row.querySelector('[name="descriptions"]').value = 'Payment plan installment';
-                const remove = document.createElement('button');
-                remove.type = 'button';
-                remove.className = 'btn btn-sm btn-outline-danger mt-2 remove-installment-row';
-                remove.textContent = 'Remove';
-                remove.addEventListener('click', function () { row.remove(); });
-                row.appendChild(remove);
-                rows.appendChild(row);
-            });
-        });
-        document.querySelectorAll('.desktop-document').forEach(function (link) {
-            link.addEventListener('click', function (event) {
-                if (window.desktopBridge) {
-                    event.preventDefault();
-                    window.duesDeskSaveFlow(link, function () {
-                        return window.desktopBridge.exportMemberDocument(
-                            link.dataset.memberId,
-                            link.dataset.documentType,
-                            link.dataset.paymentKey || ''
-                        );
-                    });
-                }
+                    '\nSMS allowance remaining today: ' + form.dataset.smsRemaining + '\n' + live;
+            }
+            if (question && !window.confirm(question)) event.preventDefault();
+        }, true);
+        document.addEventListener('click', function (event) {
+            const link = event.target.closest('.desktop-document');
+            if (!link || !window.desktopBridge) return;
+            event.preventDefault();
+            window.duesDeskSaveFlow(link, function () {
+                return window.desktopBridge.exportMemberDocument(link.dataset.memberId, link.dataset.documentType, link.dataset.paymentKey || '');
             });
         });
     }());

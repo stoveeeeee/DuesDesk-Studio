@@ -149,6 +149,9 @@ public class DashboardController {
         model.addAttribute("hasNextPage", currentPage < totalPages);
         model.addAttribute("paymentHistoryByMember", paymentHistoryByMember);
         model.addAttribute("accountSummaries", accountSummaries);
+        Map<String, PaymentPlans.View> plans = new LinkedHashMap<>();
+        ledgerMembers.forEach(member -> plans.put(member.getId(), PaymentPlans.view(member, LocalDate.now())));
+        model.addAttribute("planViews", plans);
         // Rendered reminder for every member who owes, for the Email / Messages / Copy quick actions in the ledger.
         Map<String, String> reminderTexts = new LinkedHashMap<>();
         allMembers.stream().filter(member -> Money.positive(member.getTotalOwed()))
@@ -413,6 +416,7 @@ public class DashboardController {
         model.addAttribute("totalInflow", totals.inflow());
         model.addAttribute("totalOutflow", totals.outflow());
         model.addAttribute("net", totals.net());
+        model.addAttribute("planProjection", PaymentPlans.projection(roster, LocalDate.now()));
         return "flow";
     }
 
@@ -526,13 +530,15 @@ public class DashboardController {
         double installmentPaidAmount = 0;
         double installmentTotalAmount = 0;
         if (member.getInstallments() != null) {
-            for (PaymentInstallment installment : member.getInstallments()) {
+            // The current plan's progress; while it is paused none of it is due.
+            boolean paused = PaymentPlans.isPaused(member);
+            for (PaymentInstallment installment : PaymentPlans.current(member)) {
                 installmentCount++;
                 if (installment.isPaid()) installmentsPaid++;
                 installmentPaidAmount += installment.getPaidAmount();
                 installmentTotalAmount += installment.getAmount();
                 LocalDate date = parseDate(installment.getDueDate());
-                if (date != null && installment.getRemainingAmount() > 0.005
+                if (!paused && date != null && installment.getRemainingAmount() > 0.005
                         && (nextDue == null || date.isBefore(nextDue))) {
                     nextDue = date;
                     dueAmount = installment.getRemainingAmount();
@@ -826,6 +832,9 @@ public class DashboardController {
         List<RecurringBill> bills = store.getRecurringBills();
         Map<String, List<Map<String, Object>>> billsDue = BillCalendar.dueByDay(bills, selectedMonth, LocalDate.now());
 
+        // Payment plan installments still expected, read live from each member's plan.
+        Map<String, List<Map<String, Object>>> plansDue = PaymentPlans.dueByDay(store.getMembers(), selectedMonth, LocalDate.now());
+
         Map<LocalDate, List<CalendarPayment>> paymentsByDate = new LinkedHashMap<>();
         List<Member> paymentHistoryMembers = new ArrayList<>(store.getMembers());
         paymentHistoryMembers.addAll(store.getArchivedMembers()); // history survives a semester rollover
@@ -896,6 +905,10 @@ public class DashboardController {
         model.addAttribute("billReminders", BillCalendar.reminders(bills, LocalDate.now()));
         model.addAttribute("billFrequencies", RecurringBill.FREQUENCY_ORDER.stream()
                 .collect(java.util.stream.Collectors.toMap(key -> key, RecurringBill.FREQUENCIES::get, (a, b) -> a, LinkedHashMap::new)));
+        model.addAttribute("planDetails", plansDue);
+        model.addAttribute("planSelectedDay", plansDue.getOrDefault(selectedDate.toString(), List.of()));
+        model.addAttribute("monthPlanTotal", Money.cents(plansDue.values().stream().flatMap(List::stream)
+                .mapToDouble(item -> (double) item.get("amount")).sum()));
         model.addAttribute("billSelectedDay", billsDue.getOrDefault(selectedDate.toString(), List.of()));
 
         List<CalendarPayment> selectedPayments = paymentsByDate.getOrDefault(selectedDate, List.of());
@@ -942,13 +955,19 @@ public class DashboardController {
         double monthlyInflow = members.stream().mapToDouble(Member::getPaidThisMonth).sum();
         double collectionVelocity = monthlyInflow / LocalDate.now().getDayOfMonth();
 
+        PaymentPlans.Projection plans = PaymentPlans.projection(members, LocalDate.now());
+        boolean anyPlans = plans.activePlans() > 0;
+
         return List.of(
                 new MetricGroup("Cash Flow & Expected Return", List.of(
-                        metric("Gross Expected Weekly/Monthly Return", "—", "Total scheduled installments due in a selected week or month; installment schedules are not tracked yet."),
+                        metric("Gross Expected Weekly/Monthly Return", anyPlans ? money(plans.next7()) + " / " + money(plans.next30()) : "—",
+                                "Payment plan installments due in the next 7 and 30 days, from " + plans.activePlans()
+                                        + (plans.activePlans() == 1 ? " active plan." : " active plans.") + " Paused plans are left out."),
                         metric("Risk-Adjusted Expected Return", "—", "Gross expected return × historical on-time rate + expected late recoveries; due schedules and recovery forecasts are not tracked yet."),
                         metric("Collection Velocity (Run Rate)", money(collectionVelocity) + " / day", "Current-month collected amount divided by elapsed calendar days."),
                         metric("Billing Cycle Burn-Down Rate", "—", "Remaining unpaid term balance ÷ weeks left in term; term dates are not tracked yet."),
-                        metric("Monthly / Term Recurring Revenue (MRR / TRR)", "—", "Contracted recurring plan revenue; plan schedules are not tracked yet."),
+                        metric("Monthly / Term Recurring Revenue (MRR / TRR)", anyPlans ? money(plans.next30()) + " / " + money(plans.scheduled() + plans.overdue()) : "—",
+                                "Payment plan income due in the next 30 days, and everything still to be paid on active plans."),
                         metric("Cumulative Realization Curve (% by Week n)", "—", "Share of term dues collected by each week; term-level history is not tracked yet.")
                 )),
                 new MetricGroup("Collection Health & Delinquency", List.of(
@@ -957,7 +976,8 @@ public class DashboardController {
                         metric("Delinquency / Default Rate", percent(delinquencyRate), money(pastDue) + " past due out of recorded collections plus current outstanding; historical payment records may be incomplete."),
                         metric("AR Aging Buckets", "—", "Current, 1–30, 31–60, and 61–90+ days past due; charge due dates are needed to age balances."),
                         metric("Days Sales Outstanding (DSO)", "—", "Average days from invoice issue to payment; invoice dates are not tracked yet."),
-                        metric("Payment Plan Compliance Rate", "—", "Plan members with no missed or bounced installments; installment schedules are not tracked yet.")
+                        metric("Payment Plan Compliance Rate", anyPlans ? percent(plans.onTrackPlans() * 100.0 / plans.activePlans()) : "—",
+                                "Active payment plans with no overdue installment (" + plans.onTrackPlans() + " of " + plans.activePlans() + ").")
                 )),
                 new MetricGroup("Member Value & Roster Economics", List.of(
                         metric("Average Dues Per Member (ADPM)", money(averageDues), "Recorded dues collected ÷ current roster members (" + activeMembers + ")."),
@@ -1823,8 +1843,14 @@ public class DashboardController {
 
     @GetMapping("/finance/receipts/{fileName}")
     public org.springframework.http.ResponseEntity<byte[]> getReceipt(@PathVariable String fileName) throws Exception {
-        String type = fileName.endsWith(".png") ? "image/png" : "image/jpeg";
-        return documentResponse(store.readReceipt(fileName), type, fileName);
+        String type = fileName.endsWith(".pdf") ? "application/pdf" : fileName.endsWith(".png") ? "image/png" : "image/jpeg";
+        // Shown in the browser's own viewer (a new tab) rather than downloaded.
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Content-Disposition", "inline; filename=\"receipt-" + fileName + "\"")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Cache-Control", "no-store")
+                .contentType(org.springframework.http.MediaType.parseMediaType(type))
+                .body(store.readReceipt(fileName));
     }
 
     @PostMapping("/settings/reminders/send")
@@ -2158,6 +2184,105 @@ public class DashboardController {
                                                   @RequestParam(defaultValue = "") String back, RedirectAttributes redirect) {
         redirect.addFlashAttribute("toast", store.removeChargePreset(presetId) ? "Saved charge removed." : "Saved charge not found.");
         return "redirect:" + ActivityController.safeBack(back, "/charges");
+    }
+
+    /** One member's payment plan: the schedule, its editor, and pause / resume / cancel. */
+    @GetMapping("/members/{id}/plan")
+    public String paymentPlan(@PathVariable String id, @RequestParam(defaultValue = "false") boolean edit,
+                              Model model, RedirectAttributes redirect) {
+        Member member = store.findMemberById(id).orElse(null);
+        if (member == null) {
+            redirect.addFlashAttribute("toast", "That member is no longer on the roster.");
+            return "redirect:/";
+        }
+        LocalDate today = LocalDate.now();
+        PaymentPlans.View plan = PaymentPlans.view(member, today);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (PaymentInstallment item : PaymentPlans.current(member)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", item.getId());
+            row.put("dueDate", item.getDueDate());
+            LocalDate due = parseDate(item.getDueDate());
+            row.put("dateText", due == null ? "No date" : due.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", java.util.Locale.US)));
+            row.put("description", item.getDescription());
+            row.put("amount", item.getAmount());
+            row.put("paidAmount", item.getPaidAmount());
+            row.put("remaining", item.getRemainingAmount());
+            row.put("paid", item.isPaid());
+            boolean overdue = PaymentPlans.isOverdue(member, item, today);
+            row.put("status", item.isPaid() ? "Paid" : plan.paused() && !overdue ? "On hold" : overdue ? "Overdue"
+                    : today.equals(due) ? "Due today" : Money.positive(item.getPaidAmount()) ? "Partly paid" : "Upcoming");
+            row.put("tone", item.isPaid() ? "badge-paid" : overdue ? "badge-delinquent" : plan.paused() ? "badge-neutral"
+                    : today.equals(due) ? "badge-warning" : "badge-plan");
+            rows.add(row);
+        }
+        model.addAttribute("member", member);
+        model.addAttribute("plan", plan);
+        model.addAttribute("rows", rows);
+        model.addAttribute("planVersion", PaymentPlans.version(member));
+        model.addAttribute("openEditor", edit || !plan.active());
+        model.addAttribute("maxInstallments", PaymentPlans.MAX_INSTALLMENTS);
+        model.addAttribute("ledgerHref", memberPageHref(store.getMembers(), member, null));
+        model.addAttribute("today", today.toString());
+        return "plan";
+    }
+
+    /** Saves the plan editor: a new plan, or the unpaid part of the current one. */
+    @PostMapping("/members/{id}/plan")
+    @ResponseBody
+    public synchronized org.springframework.http.ResponseEntity<Map<String, Object>> savePaymentPlan(
+            @PathVariable String id, @org.springframework.web.bind.annotation.RequestBody Store.PlanRequest request) {
+        return changeResponse(() -> store.savePaymentPlan(id, request), Map.of());
+    }
+
+    @PostMapping("/members/{id}/plan/pause")
+    public synchronized String pausePaymentPlan(@PathVariable String id, RedirectAttributes redirect) {
+        redirect.addFlashAttribute("toast", store.pausePaymentPlan(id, LocalDate.now()).message());
+        return "redirect:/members/" + id + "/plan";
+    }
+
+    @PostMapping("/members/{id}/plan/resume")
+    public synchronized String resumePaymentPlan(@PathVariable String id, RedirectAttributes redirect) {
+        redirect.addFlashAttribute("toast", store.resumePaymentPlan(id, LocalDate.now()).message());
+        return "redirect:/members/" + id + "/plan";
+    }
+
+    @PostMapping("/members/{id}/plan/cancel")
+    public synchronized String cancelPaymentPlan(@PathVariable String id, RedirectAttributes redirect) {
+        redirect.addFlashAttribute("toast", store.cancelPaymentPlan(id, LocalDate.now()).message());
+        return "redirect:/members/" + id + "/plan";
+    }
+
+    /**
+     * Changes the roster status (Member, Inactive or Alumni) from a status pill. A change that leaves money owed or a
+     * plan running comes back as {@code confirm} with the reason, and is saved once it is sent again confirmed.
+     */
+    @PostMapping("/members/{id}/status")
+    @ResponseBody
+    public synchronized org.springframework.http.ResponseEntity<Map<String, Object>> changeMemberStatus(
+            @PathVariable String id, @RequestParam String status, @RequestParam(defaultValue = "false") boolean confirmed) {
+        Member member = store.findMemberById(id).orElse(null);
+        String warning = member == null || confirmed ? null : store.statusChangeWarning(member, status);
+        if (warning != null) {
+            return org.springframework.http.ResponseEntity.ok(Map.of("ok", false, "confirm", true, "message", warning));
+        }
+        return changeResponse(() -> store.changeMembershipStatus(id, status), Map.of("status", status));
+    }
+
+    private org.springframework.http.ResponseEntity<Map<String, Object>> changeResponse(
+            java.util.function.Supplier<Store.ChangeResult> change, Map<String, Object> extra) {
+        Map<String, Object> body = new LinkedHashMap<>(extra);
+        try {
+            Store.ChangeResult result = change.get();
+            body.put("ok", result.ok());
+            body.put("message", result.message());
+            return org.springframework.http.ResponseEntity.status(result.ok() ? 200 : 400).body(body);
+        } catch (IllegalStateException e) {
+            org.slf4j.LoggerFactory.getLogger(DashboardController.class).error("Unable to save the change", e);
+            body.put("ok", false);
+            body.put("message", "The change could not be saved, so nothing was changed. Check the application log.");
+            return org.springframework.http.ResponseEntity.status(500).body(body);
+        }
     }
 
     @PostMapping("/members/{id}/installments")

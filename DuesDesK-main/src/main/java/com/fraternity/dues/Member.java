@@ -18,6 +18,9 @@ public class Member {
     private List<PaymentRecord> paymentHistory = new ArrayList<>();
     private List<ChargeRecord> charges = new ArrayList<>();
     private List<PaymentInstallment> installments = new ArrayList<>();
+    /** How the installments repeat and whether they are on hold; null when there is no plan or an older save has none. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private PaymentPlan paymentPlan;
     private String clearedUntilDate;
     private List<MemberCredit> credits = new ArrayList<>();
     /** Other names this member's payments arrive under (a parent, a Venmo handle), remembered from confirmed matches. */
@@ -78,6 +81,8 @@ public class Member {
     public void setCharges(List<ChargeRecord> charges) { this.charges = charges; }
     public List<PaymentInstallment> getInstallments() { return installments; }
     public void setInstallments(List<PaymentInstallment> installments) { this.installments = installments; }
+    public PaymentPlan getPaymentPlan() { return paymentPlan; }
+    public void setPaymentPlan(PaymentPlan paymentPlan) { this.paymentPlan = paymentPlan; }
     public String getClearedUntilDate() { return clearedUntilDate; }
     public void setClearedUntilDate(String clearedUntilDate) { this.clearedUntilDate = clearedUntilDate; }
     public List<MemberCredit> getCredits() {

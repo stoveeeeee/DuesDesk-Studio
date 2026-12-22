@@ -88,11 +88,11 @@ public class MemberDocumentService {
         pdf.table(List.of(new Column("Due", w * 0.18f, false), new Column("Description", w * 0.47f, false),
                 new Column("Status", w * 0.15f, false), new Column("Amount", w * 0.20f, true)), chargeRows, "No itemized charges recorded.");
 
-        pdf.section("Installments");
+        pdf.section(PaymentPlans.isActive(member) ? "Installments (" + PaymentPlans.label(member) + (PaymentPlans.isPaused(member) ? ", paused" : "") + ")" : "Installments");
         List<List<Cell>> installmentRows = new ArrayList<>();
         for (PaymentInstallment installment : installments) {
-            String label = installment.isPaid() ? "Paid" : installment.isOverdue() ? "Overdue" : installment.getPaidAmount() >= Money.HALF_CENT ? "Partial" : "Due";
-            Tone installmentTone = installment.isPaid() ? Tone.SUCCESS : installment.isOverdue() ? Tone.DANGER : installment.getPaidAmount() >= Money.HALF_CENT ? Tone.WARNING : Tone.NEUTRAL;
+            String label = installment.isPaid() ? "Paid" : PaymentPlans.isOverdue(member, installment, LocalDate.now()) ? "Overdue" : installment.getPaidAmount() >= Money.HALF_CENT ? "Partial" : "Due";
+            Tone installmentTone = installment.isPaid() ? Tone.SUCCESS : PaymentPlans.isOverdue(member, installment, LocalDate.now()) ? Tone.DANGER : installment.getPaidAmount() >= Money.HALF_CENT ? Tone.WARNING : Tone.NEUTRAL;
             installmentRows.add(List.of(Cell.muted(installment.getDueDate()), Cell.of(installment.getDescription()), Cell.pill(label, installmentTone),
                     Cell.bold(money(installment.getAmount())), Cell.colored(money(installment.getRemainingAmount()), installment.isPaid() ? ExecutivePdf.GREEN : ExecutivePdf.INK)));
         }

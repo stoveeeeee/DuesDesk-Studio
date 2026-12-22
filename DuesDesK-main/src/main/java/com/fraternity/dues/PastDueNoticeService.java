@@ -86,8 +86,7 @@ public class PastDueNoticeService {
             rows.add(itemRow(charge.getDescription(), charge.getDueDate(), charge.getRemainingAmount(), issued));
             itemized += charge.getRemainingAmount();
         }
-        for (PaymentInstallment installment : member.getInstallments() == null ? List.<PaymentInstallment>of() : member.getInstallments()) {
-            if (installment.isPaid()) continue;
+        for (PaymentInstallment installment : PaymentPlans.collectible(member)) {
             rows.add(itemRow(installment.getDescription() == null || installment.getDescription().isBlank()
                     ? "Payment plan installment" : installment.getDescription(), installment.getDueDate(), installment.getRemainingAmount(), issued));
         }

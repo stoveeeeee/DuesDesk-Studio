@@ -1119,6 +1119,18 @@
         border: 1px solid var(--status-neutral-border); background: var(--status-neutral-bg); color: var(--status-neutral-text); white-space: nowrap;
     }
     .badge-status::before, .status-pill.has-dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; pointer-events: none; flex: 0 0 6px; }
+    /* Status switch: a pill that opens a small menu (Member / Inactive / Alumni), and the payment plan link pill beside it */
+    button.status-switch, a.plan-pill { cursor: pointer; text-decoration: none; font-family: inherit; transition: border-color .12s ease, box-shadow .12s ease; }
+    button.status-switch:hover, a.plan-pill:hover, button.status-switch[aria-expanded="true"] { border-color: currentColor; }
+    button.status-switch:focus-visible, a.plan-pill:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+    button.status-switch .bi, a.plan-pill .bi { font-size: .85em; line-height: 1; }
+    button.status-switch[aria-busy="true"] { opacity: .6; pointer-events: none; }
+    button.status-switch.just-saved { box-shadow: 0 0 0 3px var(--status-success-bg); border-color: var(--status-success-text); }
+    .dropdown-menu.status-menu { position: fixed; z-index: 1090; margin: 0; min-width: 11rem; max-width: 18.5rem; }
+    .status-menu .dropdown-item[aria-checked="true"] { font-weight: 600; color: var(--status-info-text); }
+    .status-menu .dropdown-item[aria-checked="true"]::after { content: '\2713'; margin-left: auto; padding-left: .75rem; }
+    .status-menu .status-menu-note { padding: .45rem .6rem .5rem; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); white-space: normal; }
+    .status-menu .status-menu-actions { display: flex; flex-wrap: wrap; gap: .4rem; padding: 0 .6rem .45rem; }
     .badge-paid, .badge-success { color: var(--status-success-text); background: var(--status-success-bg); border-color: var(--status-success-border); }
     .badge-plan, .badge-info { color: var(--status-info-text); background: var(--status-info-bg); border-color: var(--status-info-border); }
     .badge-delinquent, .badge-danger { color: var(--status-danger-text); background: var(--status-danger-bg); border-color: var(--status-danger-border); }
@@ -1533,8 +1545,8 @@
 
 <script th:fragment="themeInit" th:inline="javascript">
     (function () {
-        function enableCommaNumberInputs() {
-            document.querySelectorAll('input[type="number"]').forEach(function (input) {
+        function enableCommaNumberInputs(root) {
+            (root && root.querySelectorAll ? root : document).querySelectorAll('input[type="number"]').forEach(function (input) {
                 input.dataset.commaNumber = 'true';
                 input.dataset.numberMin = input.getAttribute('min') || '';
                 input.dataset.numberMax = input.getAttribute('max') || '';
@@ -1544,6 +1556,7 @@
                 input.autocomplete = 'off';
             });
         }
+        window.duesDeskNumberInputs = enableCommaNumberInputs;
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', enableCommaNumberInputs);
         } else {
@@ -1579,6 +1592,12 @@
         <li><button type="button" class="dropdown-item" data-theme-option="system"><i class="bi bi-circle-half"></i>System<i class="bi bi-check2 check"></i></button></li>
     </ul>
 </div>
+
+<!-- Roster status (Member / Inactive / Alumni) as a pill that changes it in two clicks; see "Status switch" in themeScript. -->
+<button type="button" th:fragment="statusPill(m)" class="status-pill status-switch" data-status-switch aria-haspopup="menu" aria-expanded="false"
+        th:classappend="${m.membershipStatus == 'Inactive' ? 'badge-warning' : (m.membershipStatus == 'Alumni' ? 'badge-info' : 'badge-neutral')}"
+        th:attr="data-member-id=${m.id},data-member-name=${m.name},data-status-value=${m.membershipStatus},aria-label='Roster status of ' + ${m.name} + ': ' + ${m.membershipStatus} + '. Change status'"
+        title="Change roster status"><span data-status-text th:text="${m.membershipStatus}">Member</span><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
 
 <!-- Application shell. Row 1 (.banner) is the desktop window's drag region, so it holds nothing clickable: brand
      hard-left, status hard-right. Row 2 holds every control: search, the pill navigation, date, appearance, account. -->
@@ -2678,6 +2697,149 @@
             document.addEventListener('show.bs.dropdown', close);
 
             document.querySelectorAll('select.form-select').forEach(enhance);
+            // For content a page swaps in later: the same themed dropdowns and number fields as at load.
+            window.duesDeskEnhanceControls = function (root) {
+                root.querySelectorAll('select.form-select').forEach(enhance);
+                if (window.duesDeskNumberInputs) window.duesDeskNumberInputs(root);
+            };
+        })();
+
+        // Status switch ([data-status-switch], fragment statusPill): click the pill, pick a status, done. The choice is
+        // saved at once and every pill for that member updates; a "duesdesk:member-status" event lets the page refresh
+        // whatever depends on it. When the server says money or a plan is still open, the menu asks once, in place.
+        (function () {
+            var STATUSES = ['Member', 'Inactive', 'Alumni'];
+            var TONES = { Member: 'badge-neutral', Inactive: 'badge-warning', Alumni: 'badge-info' };
+            var openMenu = null;
+
+            function place() {
+                if (!openMenu) return;
+                var r = openMenu.trigger.getBoundingClientRect();
+                var menu = openMenu.menu;
+                var up = r.bottom + 4 + menu.offsetHeight > window.innerHeight - 8 && r.top > window.innerHeight - r.bottom;
+                menu.style.top = Math.max(8, up ? r.top - 4 - menu.offsetHeight : r.bottom + 4) + 'px';
+                menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+                menu.setAttribute('data-popper-placement', up ? 'top-start' : 'bottom-start');
+            }
+            function close(refocus) {
+                if (!openMenu) return;
+                var was = openMenu;
+                openMenu = null;
+                was.trigger.setAttribute('aria-expanded', 'false');
+                was.menu.remove();
+                if (refocus && document.contains(was.trigger)) was.trigger.focus();
+            }
+            function el(tag, className, text) {
+                var node = document.createElement(tag);
+                if (className) node.className = className;
+                if (text != null) node.textContent = text;
+                if (tag === 'button') node.type = 'button';
+                return node;
+            }
+            function show(trigger) {
+                close(false);
+                var menu = el('div', 'dropdown-menu status-menu show');
+                menu.setAttribute('role', 'menu');
+                menu.setAttribute('aria-label', 'Roster status for ' + trigger.dataset.memberName);
+                STATUSES.forEach(function (status) {
+                    var item = el('button', 'dropdown-item', status);
+                    item.setAttribute('role', 'menuitemradio');
+                    item.setAttribute('aria-checked', String(status === trigger.dataset.statusValue));
+                    item.addEventListener('click', function () {
+                        if (status === trigger.dataset.statusValue) close(true);
+                        else save(trigger, status, false);
+                    });
+                    menu.appendChild(item);
+                });
+                // Inside a modal the menu lives in the modal, which keeps keyboard focus to itself.
+                (trigger.closest('.modal') || document.body).appendChild(menu);
+                openMenu = { trigger: trigger, menu: menu };
+                trigger.setAttribute('aria-expanded', 'true');
+                place();
+                (menu.querySelector('[aria-checked="true"]') || menu.firstElementChild).focus();
+            }
+            function note(trigger, text, status) {
+                if (!openMenu || openMenu.trigger !== trigger) show(trigger);
+                var menu = openMenu.menu;
+                menu.textContent = '';
+                menu.setAttribute('role', 'alertdialog');
+                menu.appendChild(el('div', 'status-menu-note', text));
+                var actions = el('div', 'status-menu-actions');
+                if (status) {
+                    var go = el('button', 'btn btn-fintech-primary btn-sm', 'Move to ' + status);
+                    go.addEventListener('click', function () { save(trigger, status, true); });
+                    actions.appendChild(go);
+                }
+                var keep = el('button', 'btn btn-fintech-outline btn-sm', status ? 'Keep as ' + trigger.dataset.statusValue : 'Close');
+                keep.addEventListener('click', function () { close(true); });
+                actions.appendChild(keep);
+                menu.appendChild(actions);
+                place();
+                actions.firstElementChild.focus();
+            }
+            function apply(memberId, status) {
+                document.querySelectorAll('[data-status-switch]').forEach(function (pill) {
+                    if (pill.dataset.memberId !== memberId) return;
+                    pill.classList.remove(TONES[pill.dataset.statusValue]);
+                    pill.classList.add(TONES[status], 'just-saved');
+                    pill.dataset.statusValue = status;
+                    pill.querySelector('[data-status-text]').textContent = status;
+                    pill.setAttribute('aria-label', 'Roster status of ' + pill.dataset.memberName + ': ' + status + '. Change status');
+                    setTimeout(function () { pill.classList.remove('just-saved'); }, 1400);
+                });
+            }
+            function save(trigger, status, confirmed) {
+                if (trigger.getAttribute('aria-busy') === 'true') return;
+                trigger.setAttribute('aria-busy', 'true');
+                var body = new URLSearchParams({ status: status });
+                if (confirmed) body.set('confirmed', 'true');
+                fetch('/members/' + encodeURIComponent(trigger.dataset.memberId) + '/status', {
+                    method: 'POST', headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString()
+                }).then(function (response) {
+                    return response.json().catch(function () { return { ok: false }; });
+                }, function () { return { ok: false }; }).then(function (result) {
+                    trigger.removeAttribute('aria-busy');
+                    if (result.ok) {
+                        close(true);
+                        apply(trigger.dataset.memberId, status);
+                        window.duesDeskToast(result.message);
+                        document.dispatchEvent(new CustomEvent('duesdesk:member-status', { detail: { memberId: trigger.dataset.memberId, status: status } }));
+                    } else if (result.confirm) {
+                        note(trigger, result.message, status);
+                    } else {
+                        note(trigger, result.message || 'The status could not be saved. Check that DuesDesk is still running, then try again.', null);
+                    }
+                });
+            }
+            document.addEventListener('click', function (event) {
+                var trigger = event.target.closest('[data-status-switch]');
+                if (trigger) {
+                    if (openMenu && openMenu.trigger === trigger) close(true); else show(trigger);
+                } else if (openMenu && event.target.isConnected && !openMenu.menu.contains(event.target)) {
+                    close(false);
+                }
+            });
+            // On window in the capture phase, ahead of Bootstrap: Escape closes this menu and not the profile window it was
+            // opened from, and Bootstrap's arrow keys never go looking for a toggle beside the menu.
+            window.addEventListener('keydown', function (event) {
+                if (!openMenu) return;
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close(true);
+                } else if (event.key === 'Tab' && !openMenu.menu.querySelector('.status-menu-actions')) {
+                    close(true);
+                } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    var items = Array.prototype.slice.call(openMenu.menu.querySelectorAll('button'));
+                    var at = items.indexOf(document.activeElement);
+                    event.preventDefault();
+                    event.stopPropagation();
+                    items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+                }
+            }, true);
+            window.addEventListener('scroll', place, true);
+            window.addEventListener('resize', place);
+            document.addEventListener('hide.bs.modal', function () { close(false); });
         })();
 
         // Date fields: every <input type="date"> gets a typeable MM/DD/YYYY box and a pop-up month calendar. The

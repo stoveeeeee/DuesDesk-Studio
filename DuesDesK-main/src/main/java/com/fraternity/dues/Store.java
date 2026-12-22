@@ -826,12 +826,12 @@ public class Store {
         if (unpaid <= settings.getSocialClearanceTolerance() + 0.005) return true;
         return "Payment Plan".equalsIgnoreCase(member.getStatus())
                 && member.getInstallments() != null && !member.getInstallments().isEmpty()
-                && member.getInstallments().stream().allMatch(installment -> {
+                && PaymentPlans.current(member).stream().allMatch(installment -> {
                     try {
                         if (installment.isPaid()) return true;
                         if (installment.getDueDate() == null) return false;
                         LocalDate.parse(installment.getDueDate());
-                        return !installment.isOverdue();
+                        return !PaymentPlans.isOverdue(member, installment, LocalDate.now());
                     } catch (DateTimeParseException e) {
                         return false;
                     }
@@ -1521,16 +1521,36 @@ public class Store {
             throw e;
         }
     }
+
+    /** Largest receipt accepted, for photos and PDFs alike. */
+    public static final long MAX_RECEIPT_BYTES = 5L * 1024 * 1024;
+    public static final String RECEIPT_TOO_LARGE = "That receipt is larger than 5 MB. Choose a smaller file and save the charge again.";
+    /** Names given to saved receipts: a random id plus the extension that matches the content. */
+    private static final java.util.regex.Pattern RECEIPT_FILE_NAME = java.util.regex.Pattern.compile("[a-f0-9-]{36}\\.(png|jpg|pdf)");
+    /** What browsers and operating systems call a PDF; some send nothing or a generic type when no PDF app is installed. */
+    private static final Set<String> PDF_CONTENT_TYPES = Set.of("application/pdf", "application/x-pdf", "application/octet-stream", "");
+
+    /**
+     * Saves an uploaded receipt and returns the name it is stored under. Photos (PNG/JPEG) are checked, resized and
+     * re-encoded; PDFs are checked and then stored exactly as uploaded.
+     */
     public synchronized String saveReceipt(MultipartFile file) throws Exception {
-        if (file == null || file.isEmpty() || file.getSize() > 5L * 1024 * 1024) {
-            throw new IllegalArgumentException("Receipt photos must be non-empty and no larger than 5 MB.");
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("That receipt file is empty. Choose another file.");
         }
+        if (file.getSize() > MAX_RECEIPT_BYTES) throw new IllegalArgumentException(RECEIPT_TOO_LARGE);
         byte[] bytes = file.getBytes();
-        if (bytes.length > 5L * 1024 * 1024) {
-            throw new IllegalArgumentException("Receipt photos must be non-empty and no larger than 5 MB.");
-        }
+        if (bytes.length > MAX_RECEIPT_BYTES) throw new IllegalArgumentException(RECEIPT_TOO_LARGE);
         String extension;
         String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase(Locale.ROOT);
+        String originalName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
+        if (contentType.equals("application/pdf") || originalName.endsWith(".pdf")) {
+            if (!PDF_CONTENT_TYPES.contains(contentType) || !readablePdf(bytes)) {
+                throw new IllegalArgumentException("That PDF is damaged or isn't really a PDF. Export or download it again, then retry.");
+            }
+            // PDFs never go through the photo resizer: the stored file is the uploaded file, byte for byte.
+            return writeReceipt(bytes, ".pdf");
+        }
         if (contentType.equals("image/png") && bytes.length >= 8 && (bytes[0] & 0xff) == 0x89
                 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
             extension = ".png";
@@ -1539,7 +1559,7 @@ public class Store {
                 && (bytes[2] & 0xff) == 0xff) {
             extension = ".jpg";
         } else {
-            throw new IllegalArgumentException("Receipts must be valid PNG or JPEG images.");
+            throw new IllegalArgumentException("Receipts must be a PDF, PNG or JPEG file.");
         }
         java.awt.image.BufferedImage decoded;
         try (var imageInput = javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(bytes))) {
@@ -1559,8 +1579,10 @@ public class Store {
         }
         // Resize anything wider than 1600px and re-encode as JPEG so receipts don't bloat the saved data and handoff ZIP.
         ReceiptCompressor.Result compressed = ReceiptCompressor.compress(bytes, decoded, extension);
-        bytes = compressed.bytes();
-        extension = compressed.extension();
+        return writeReceipt(compressed.bytes(), compressed.extension());
+    }
+
+    private String writeReceipt(byte[] bytes, String extension) throws Exception {
         Path directory = receiptDirectory();
         Files.createDirectories(directory);
         try {
@@ -1575,27 +1597,45 @@ public class Store {
         return target.getFileName().toString();
     }
 
+    private static boolean hasPdfHeader(byte[] bytes) {
+        // Some generators write a few bytes before the header; PDF readers accept it anywhere in the first kilobyte.
+        String start = new String(bytes, 0, Math.min(bytes.length, 1024), java.nio.charset.StandardCharsets.ISO_8859_1);
+        return start.contains("%PDF-");
+    }
+
+    private static boolean readablePdf(byte[] bytes) {
+        if (!hasPdfHeader(bytes)) return false;
+        try (var document = org.apache.pdfbox.Loader.loadPDF(bytes)) {
+            return document.getNumberOfPages() > 0;
+        } catch (org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException e) {
+            return true; // a password-protected PDF is still a real one; the viewer asks for the password
+        } catch (java.io.IOException | RuntimeException e) {
+            log.debug("Rejected an unreadable PDF receipt", e);
+            return false;
+        }
+    }
+
     public synchronized void deleteReceipt(String fileName) throws Exception {
-        if (fileName == null || !fileName.matches("[a-f0-9-]{36}\\.(png|jpg)")) return;
+        if (fileName == null || !RECEIPT_FILE_NAME.matcher(fileName).matches()) return;
         Files.deleteIfExists(receiptDirectory().resolve(fileName).normalize());
     }
 
     /**
-     * Writes receipt images embedded in the saved data back to the receipts folder. With {@code strict} (backup
+     * Writes receipt files embedded in the saved data back to the receipts folder. With {@code strict} (backup
      * imports) an unreadable receipt rejects the whole import; otherwise (startup) it is logged and skipped.
      */
     private void restoreReceiptFilesFromData(boolean strict) {
         ensureNotNull();
         for (Map.Entry<String, String> receipt : data.receiptFiles.entrySet()) {
             String fileName = receipt.getKey();
-            if (fileName == null || !fileName.matches("[a-f0-9-]{36}\\.(png|jpg)")) {
+            if (fileName == null || !RECEIPT_FILE_NAME.matcher(fileName).matches()) {
                 log.warn("Skipping invalid saved receipt reference");
                 continue;
             }
             try {
                 byte[] content = java.util.Base64.getDecoder().decode(receipt.getValue());
-                if (content.length > 5L * 1024 * 1024 || !validReceiptImage(fileName, content)) {
-                    throw new IllegalArgumentException("Invalid saved receipt image.");
+                if (content.length > MAX_RECEIPT_BYTES || !validReceipt(fileName, content)) {
+                    throw new IllegalArgumentException("Invalid saved receipt file.");
                 }
                 Path directory = receiptDirectory();
                 Files.createDirectories(directory);
@@ -1617,7 +1657,8 @@ public class Store {
         }
     }
 
-    private boolean validReceiptImage(String fileName, byte[] bytes) throws Exception {
+    private boolean validReceipt(String fileName, byte[] bytes) throws Exception {
+        if (fileName.endsWith(".pdf")) return hasPdfHeader(bytes);
         boolean png = fileName.endsWith(".png") && bytes.length >= 8 && (bytes[0] & 0xff) == 0x89
                 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
         boolean jpeg = fileName.endsWith(".jpg") && bytes.length >= 3
@@ -1639,7 +1680,7 @@ public class Store {
     }
 
     public synchronized byte[] readReceipt(String fileName) throws Exception {
-        if (fileName == null || !fileName.matches("[a-f0-9-]{36}\\.(png|jpg)")) {
+        if (fileName == null || !RECEIPT_FILE_NAME.matcher(fileName).matches()) {
             throw new IllegalArgumentException("Invalid receipt reference.");
         }
         Path path = receiptDirectory().resolve(fileName).normalize();
@@ -1681,7 +1722,7 @@ public class Store {
         return charges.size();
     }
 
-    /** Adds one charge (optionally with a receipt photo) to a chair's budget. Returns false if it is invalid. */
+    /** Adds one charge (optionally with a receipt photo or PDF) to a chair's budget. Returns false if it is invalid. */
     public synchronized boolean addReimbursement(String budgetId, ReimbursementRecord reimbursement) {
         ensureNotNull();
         ChairBudget budget = data.chairBudgets.stream()
@@ -2473,15 +2514,230 @@ public class Store {
         }
         if (member.getInstallments() == null) member.setInstallments(new ArrayList<>());
         List<PaymentInstallment> previous = new ArrayList<>(member.getInstallments());
+        PaymentPlan previousPlan = member.getPaymentPlan();
+        if (previousPlan != null) {
+            // Joins the plan in progress; after a finished or canceled one it starts a new plan, whose rhythm is read from the dates.
+            if (!PaymentPlans.isActive(member)) member.setPaymentPlan(new PaymentPlan(UUID.randomUUID().toString(), null, 0, null));
+            installments.forEach(item -> item.setPlanId(member.getPaymentPlan().getId()));
+        }
         member.getInstallments().addAll(installments);
         member.getInstallments().sort(Comparator.comparing(PaymentInstallment::getDueDate));
         try {
             save();
         } catch (IllegalStateException e) {
             member.setInstallments(previous);
+            member.setPaymentPlan(previousPlan);
             throw e;
         }
         return true;
+    }
+
+    /** One row of the plan editor. {@code id} is set when it edits an installment already on the plan. */
+    public record PlanRow(String id, String dueDate, String description, double amount) {}
+
+    /** The whole unpaid schedule as it should be saved. {@code version} is what the editor was opened with. */
+    public record PlanRequest(String cadence, int intervalDays, String startDate, String version, List<PlanRow> installments) {}
+
+    public record ChangeResult(boolean ok, String message) {
+        static ChangeResult refused(String message) { return new ChangeResult(false, message); }
+    }
+
+    /**
+     * Creates a member's payment plan, or replaces the unpaid part of the one they have. Rows that carry an id keep
+     * that installment (and anything already paid toward it); unpaid installments left out are dropped. Installments
+     * that are paid never change.
+     */
+    public synchronized ChangeResult savePaymentPlan(String memberId, PlanRequest request) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        if (member == null) return ChangeResult.refused("Member not found.");
+        if (request == null || request.installments() == null || request.installments().isEmpty()) {
+            return ChangeResult.refused("Add at least one installment.");
+        }
+        if (request.installments().size() > PaymentPlans.MAX_INSTALLMENTS) {
+            return ChangeResult.refused("A plan can have up to " + PaymentPlans.MAX_INSTALLMENTS + " unpaid installments.");
+        }
+        if (!PaymentPlans.CADENCES.contains(request.cadence())) return ChangeResult.refused("Choose how often the plan repeats.");
+        boolean everyNDays = PaymentPlans.CUSTOM.equals(request.cadence());
+        if (everyNDays && (request.intervalDays() < 1 || request.intervalDays() > 366)) {
+            return ChangeResult.refused("Enter a number of days between 1 and 366.");
+        }
+        if (request.version() != null && !request.version().isBlank() && !request.version().equals(PaymentPlans.version(member))) {
+            return ChangeResult.refused("This plan changed while you were editing it, for example because a payment came in. Reload the page and try again.");
+        }
+        boolean editing = PaymentPlans.isActive(member);
+        Map<String, PaymentInstallment> unpaid = new LinkedHashMap<>();
+        if (member.getInstallments() != null) {
+            member.getInstallments().stream().filter(item -> !item.isPaid()).forEach(item -> unpaid.put(item.getId(), item));
+        }
+        PaymentPlan previousPlan = member.getPaymentPlan();
+        PaymentPlan plan = editing && previousPlan != null ? previousPlan.copy() : new PaymentPlan();
+        if (plan.getId() == null) plan.setId(UUID.randomUUID().toString());
+        plan.setCadence(request.cadence());
+        plan.setIntervalDays(everyNDays ? request.intervalDays() : 0);
+        plan.setEndedOn(null);
+
+        List<PaymentInstallment> rows = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        double remaining = 0;
+        for (PlanRow row : request.installments()) {
+            if (row == null || !validDate(row.dueDate())) return ChangeResult.refused("Choose a due date for every installment.");
+            if (!Double.isFinite(row.amount()) || !Money.positive(row.amount())) {
+                return ChangeResult.refused("Every installment needs an amount above $0.");
+            }
+            String description = row.description() == null || row.description().isBlank() ? "Payment plan installment" : row.description().trim();
+            if (description.length() > 120) return ChangeResult.refused("Keep descriptions under 120 characters.");
+            PaymentInstallment item = new PaymentInstallment(UUID.randomUUID().toString(), row.dueDate(), description, row.amount());
+            if (row.id() != null && !row.id().isBlank()) {
+                PaymentInstallment existing = unpaid.get(row.id());
+                if (existing == null || !used.add(row.id())) {
+                    return ChangeResult.refused("One of these installments was already paid or removed. Reload the page and try again.");
+                }
+                item.setId(existing.getId());
+                item.setPaidAmount(existing.getPaidAmount());
+                if (item.isPaid()) {
+                    return ChangeResult.refused("The installment due " + row.dueDate() + " already has "
+                            + String.format(Locale.US, "$%,.2f", existing.getPaidAmount()) + " paid, so its amount must be higher than that.");
+                }
+            }
+            item.setPlanId(plan.getId());
+            remaining += item.getRemainingAmount();
+            rows.add(item);
+        }
+        if (Money.cents(remaining) > member.getTotalOwed() + 0.005) {
+            return ChangeResult.refused(String.format(Locale.US, "These installments come to $%,.2f, but %s owes $%,.2f. Lower the amounts to match.",
+                    remaining, member.getName(), member.getTotalOwed()));
+        }
+        rows.sort(PaymentPlans.BY_DATE);
+        plan.setStartDate(validDate(request.startDate()) ? request.startDate() : rows.getFirst().getDueDate());
+        // Paid installments of the plan being edited stay part of it; those of an earlier, finished plan do not.
+        List<PaymentInstallment> updated = settledInstallments(member, used);
+        if (editing) {
+            Set<String> current = PaymentPlans.current(member).stream().map(PaymentInstallment::getId).collect(Collectors.toSet());
+            updated.stream().filter(item -> current.contains(item.getId())).forEach(item -> item.setPlanId(plan.getId()));
+        }
+        updated.addAll(rows);
+        applyPlan(member, plan, updated);
+        return new ChangeResult(true, (editing ? "Payment plan updated for " : "Payment plan started for ") + member.getName() + ".");
+    }
+
+    /**
+     * Copies of the installments that stay when the unpaid schedule is replaced: the paid ones, plus the paid part of
+     * any partly paid one that isn't in {@code continuing}, so no recorded payment disappears.
+     */
+    private static List<PaymentInstallment> settledInstallments(Member member, Set<String> continuing) {
+        List<PaymentInstallment> kept = new ArrayList<>();
+        if (member.getInstallments() == null) return kept;
+        for (PaymentInstallment item : member.getInstallments()) {
+            if (!item.isPaid() && (continuing.contains(item.getId()) || !Money.positive(item.getPaidAmount()))) continue;
+            PaymentInstallment copy = item.copy();
+            if (!copy.isPaid()) copy.setAmount(copy.getPaidAmount());
+            kept.add(copy);
+        }
+        return kept;
+    }
+
+    private void applyPlan(Member member, PaymentPlan plan, List<PaymentInstallment> installments) {
+        PaymentPlan previousPlan = member.getPaymentPlan();
+        List<PaymentInstallment> previous = member.getInstallments();
+        installments.sort(PaymentPlans.BY_DATE);
+        member.setPaymentPlan(plan);
+        member.setInstallments(installments);
+        saveOrRollback(() -> {
+            member.setPaymentPlan(previousPlan);
+            member.setInstallments(previous);
+        });
+    }
+
+    /** The member's plan record, created (and claimed by their current installments) for a schedule that predates it. */
+    private static PaymentPlan planFor(Member member, List<PaymentInstallment> copies) {
+        if (member.getPaymentPlan() != null) return member.getPaymentPlan().copy();
+        PaymentPlans.Cadence cadence = PaymentPlans.cadence(member);
+        PaymentPlan plan = new PaymentPlan(UUID.randomUUID().toString(), cadence.key(),
+                PaymentPlans.CUSTOM.equals(cadence.key()) ? cadence.days() : 0, PaymentPlans.current(member).getFirst().getDueDate());
+        Set<String> current = PaymentPlans.current(member).stream().map(PaymentInstallment::getId).collect(Collectors.toSet());
+        copies.stream().filter(item -> current.contains(item.getId())).forEach(item -> item.setPlanId(plan.getId()));
+        return plan;
+    }
+
+    /** Puts a plan on hold: nothing is due, projected or texted until it is resumed, and nothing becomes late. */
+    public synchronized ChangeResult pausePaymentPlan(String memberId, LocalDate today) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        if (member == null || !PaymentPlans.isActive(member)) return ChangeResult.refused("This member has no active payment plan.");
+        if (PaymentPlans.isPaused(member)) return ChangeResult.refused("This plan is already paused.");
+        List<PaymentInstallment> installments = new ArrayList<>(member.getInstallments().stream().map(PaymentInstallment::copy).toList());
+        PaymentPlan plan = planFor(member, installments);
+        plan.setPausedOn(today.toString());
+        applyPlan(member, plan, installments);
+        return new ChangeResult(true, "Payment plan paused for " + member.getName() + ".");
+    }
+
+    /**
+     * Restarts a paused plan. When installments came due during the pause, the unpaid ones from then on move later by
+     * whole intervals, so the next is due today or after and the rhythm stays. Anything late before the pause stays late.
+     */
+    public synchronized ChangeResult resumePaymentPlan(String memberId, LocalDate today) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        if (member == null || !PaymentPlans.isPaused(member)) return ChangeResult.refused("This plan isn't paused.");
+        List<PaymentInstallment> installments = new ArrayList<>(member.getInstallments().stream().map(PaymentInstallment::copy).toList());
+        PaymentPlan plan = planFor(member, installments);
+        LocalDate pausedOn = LocalDate.parse(plan.getPausedOn());
+        List<PaymentInstallment> held = installments.stream()
+                .filter(item -> !item.isPaid() && validDate(item.getDueDate()) && !LocalDate.parse(item.getDueDate()).isBefore(pausedOn))
+                .sorted(PaymentPlans.BY_DATE).toList();
+        boolean moved = false;
+        if (!held.isEmpty()) {
+            PaymentPlans.Cadence cadence = PaymentPlans.cadence(member);
+            LocalDate first = LocalDate.parse(held.getFirst().getDueDate());
+            int steps = 0;
+            while (cadence.step(first, steps).isBefore(today)) steps++;
+            moved = steps > 0;
+            for (PaymentInstallment item : held) item.setDueDate(cadence.step(LocalDate.parse(item.getDueDate()), steps).toString());
+        }
+        plan.setPausedOn(null);
+        applyPlan(member, plan, installments);
+        return new ChangeResult(true, "Payment plan resumed for " + member.getName() + "."
+                + (moved ? " The remaining due dates moved later to make up for the pause." : ""));
+    }
+
+    /** Cancels what is left of a plan. Payments already made stay on record and the balance owed does not change. */
+    public synchronized ChangeResult cancelPaymentPlan(String memberId, LocalDate today) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        if (member == null || !PaymentPlans.isActive(member)) return ChangeResult.refused("This member has no active payment plan.");
+        PaymentPlan plan = planFor(member, new ArrayList<>());
+        List<PaymentInstallment> kept = settledInstallments(member, Set.of());
+        plan.setPausedOn(null);
+        plan.setEndedOn(today.toString());
+        applyPlan(member, plan, kept);
+        return new ChangeResult(true, "Payment plan canceled for " + member.getName() + ". Their balance is unchanged.");
+    }
+
+    /** What moving someone off the active roster would leave running, or null when nothing needs a second look. */
+    public synchronized String statusChangeWarning(Member member, String status) {
+        String next = Member.normalizeMembershipStatus(status);
+        if (Member.MEMBER.equals(next) || !Member.MEMBER.equals(member.getMembershipStatus())) return null;
+        boolean plan = PaymentPlans.isActive(member) && !PaymentPlans.isPaused(member);
+        if (!Money.positive(member.getTotalOwed()) && !plan) return null;
+        return member.getName() + (Money.positive(member.getTotalOwed())
+                ? " still owes " + String.format(Locale.US, "$%,.2f", member.getTotalOwed()) + (plan ? " on an active payment plan." : ".")
+                : " has an active payment plan.")
+                + " The balance" + (plan ? ", plan" : "") + " and reminders carry on after the move.";
+    }
+
+    /** Moves a member between the Members, Inactive and Alumni rosters. */
+    public synchronized ChangeResult changeMembershipStatus(String memberId, String status) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        if (member == null) return ChangeResult.refused("Member not found.");
+        if (status == null || Member.MEMBERSHIP_STATUSES.stream().noneMatch(status::equals)) return ChangeResult.refused("Choose a valid status.");
+        String previous = member.getMembershipStatus();
+        if (previous.equals(status)) return new ChangeResult(true, member.getName() + " is already set to " + status + ".");
+        member.setMembershipStatus(status);
+        saveOrRollback(() -> member.setMembershipStatus(previous));
+        return new ChangeResult(true, member.getName() + " is now " + status + ".");
     }
 
     public synchronized boolean removeInstallment(String memberId, String installmentId) {

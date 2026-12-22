@@ -282,8 +282,9 @@ public class SmsService {
                 }
             }
             if (member.getInstallments() != null) {
-                for (PaymentInstallment installment : member.getInstallments()) {
-                    if (installment.isPaid() || !Money.positive(member.getTotalOwed())) continue;
+                // A paused plan asks for nothing, so its installments don't trigger reminders.
+                for (PaymentInstallment installment : PaymentPlans.collectible(member)) {
+                    if (!Money.positive(member.getTotalOwed())) continue;
                     try {
                         LocalDate dueDate = LocalDate.parse(installment.getDueDate());
                         boolean upcoming = dueDate.equals(beforeDate);

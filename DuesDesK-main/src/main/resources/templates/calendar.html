@@ -28,7 +28,18 @@
         .day-total { font-size:.68rem;color:var(--text-muted);font-variant-numeric:tabular-nums; }
         .payment-count.out { background:var(--status-danger-bg);color:var(--status-danger-text); }
         .day-total.out { color:var(--status-danger-text); }
-        .hide-in .flow-in, .hide-out .flow-out { display:none !important; }
+        .hide-in .flow-in, .hide-out .flow-out, .hide-plans .flow-plan { display:none !important; }
+        /* Payment plan installments: each one is its own link to that member's plan */
+        .day-cell { display:flex; flex-direction:column; }
+        .day-cell .day-link { height:auto; flex:1 1 auto; }
+        .plan-events { display:flex; flex-direction:column; gap:.2rem; margin-top:.35rem; }
+        .plan-event { display:flex; align-items:center; gap:.3rem; min-width:0; padding:.12rem .45rem; border-radius:999px; font-size:.68rem; font-weight:600; line-height:1.5; text-decoration:none; border:1px solid transparent; }
+        .plan-event:hover { border-color:currentColor; }
+        .plan-event:focus-visible { outline:none; box-shadow:0 0 0 3px var(--focus-ring); }
+        .plan-event .who { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+        a.plan-more { font-size:.68rem; font-weight:600; color:var(--text-muted); text-decoration:none; padding-left:.45rem; }
+        a.plan-more:hover { color:var(--text-primary); }
+        a.list-row.plan-line { color:inherit; text-decoration:none; }
         .flow-toggles { display:flex;gap:1rem;flex-wrap:wrap;align-items:center; }
         /* ---- Record a transaction: money in / money out switch ---- */
         .txn-direction { display:grid; grid-template-columns:1fr 1fr; gap:.25rem; padding:.25rem; background:var(--bg-subtle); border:1px solid var(--border-subtle); border-radius:999px; }
@@ -88,14 +99,16 @@
         #dayPeek .peek-dot { flex:0 0 7px; width:7px; height:7px; border-radius:50%; background:var(--text-muted); }
         #dayPeek .peek-row.is-in .peek-dot { background:var(--status-success-text); }
         #dayPeek .peek-row.is-out .peek-dot { background:var(--status-danger-text); }
+        #dayPeek .peek-row.is-plan .peek-dot { background:var(--status-info-text); }
         #dayPeek .peek-row.is-bill .peek-dot { background:var(--status-warning-text); }
         #dayPeek .peek-tag { flex:0 0 auto; font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; padding:.05rem .35rem; border-radius:999px; background:var(--status-warning-bg); color:var(--status-warning-text); }
+        #dayPeek .peek-row.is-plan .peek-tag:not(.is-overdue) { background:var(--status-info-bg); color:var(--status-info-text); }
         #dayPeek .peek-tag.is-overdue { background:var(--status-danger-bg); color:var(--status-danger-text); }
         #dayPeek .peek-list li { align-items:center; }
         #dayPeek .peek-list .amt { flex:0 0 auto; font-variant-numeric:tabular-nums; font-weight:600; }
         #dayPeek .peek-foot { justify-content:center; }
         .day-cell.is-peeking { border-color:var(--accent-soft-border);background:var(--bg-hover);box-shadow:0 0 0 3px var(--focus-ring); }
-        @media(max-width:575px) { .calendar-grid { gap:.2rem; }.day-cell { min-height:68px;padding:.25rem; }.day-link { min-height:58px; }.day-total { display:none; }.payment-count { font-size:.58rem;padding:.12rem .28rem; } }
+        @media(max-width:575px) { .calendar-grid { gap:.2rem; }.day-cell { min-height:68px;padding:.25rem; }.day-link { min-height:58px; }.day-total { display:none; }.payment-count { font-size:.58rem;padding:.12rem .28rem; }.plan-event { padding:.1rem .3rem;font-size:.6rem; } }
         @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms!important;transition-duration:.01ms!important; } }
     </style>
 <th:block th:replace="~{fragments :: navStyles}"></th:block>
@@ -121,9 +134,14 @@
                     <input class="form-check-input" type="checkbox" role="switch" id="toggleOutflows" checked>
                     <label class="form-check-label small fw-semibold" for="toggleOutflows">Outflows</label>
                 </div>
+                <div class="form-check form-switch mb-0">
+                    <input class="form-check-input" type="checkbox" role="switch" id="togglePlans" checked>
+                    <label class="form-check-label small fw-semibold" for="togglePlans">Payment plans</label>
+                </div>
             </div>
             <span class="status-pill badge-paid has-dot flow-in tabular-nums"><span th:text="${monthPaymentCount}"></span>&nbsp;inflows this month</span>
             <span class="status-pill badge-delinquent has-dot flow-out tabular-nums" th:if="${monthOutflowCount > 0}"><span th:text="${monthOutflowCount}"></span>&nbsp;outflows this month</span>
+            <span class="status-pill badge-plan has-dot flow-plan tabular-nums" th:if="${monthPlanTotal != null and monthPlanTotal > 0}" th:text="'$' + ${#numbers.formatDecimal(monthPlanTotal, 1, 'COMMA', 2, 'POINT')} + ' in plan payments expected'"></span>
         </div>
     </div>
     <!-- Bill reminders: bills due within their reminder window, plus manual bills that are overdue -->
@@ -218,9 +236,16 @@
                                 <i class="bi bi-receipt" aria-hidden="true"></i><span th:text="${day.billCount}"></span>
                             </span>
                         </a>
+                        <!-- Up to three plan payments by name; with more, the first two and a link to the whole day. -->
+                        <div class="plan-events flow-plan" th:if="${day.date != null and planDetails != null and planDetails[day.date] != null}" th:with="due=${planDetails[day.date]}">
+                            <a th:each="item, at : ${due}" th:if="${at.index < 2 or (at.index == 2 and #lists.size(due) == 3)}" class="plan-event" th:classappend="${item.overdue} ? 'badge-delinquent' : 'badge-plan'"
+                               th:href="${item.href}" th:title="${item.name} + ': $' + ${#numbers.formatDecimal(item.amount, 1, 'COMMA', 2, 'POINT')} + ', installment ' + ${item.position} + ' (' + ${item.label} + ')' + (${item.overdue} ? ', overdue' : '')">
+                                <span class="who" th:text="${item.name}"></span></a>
+                            <a class="plan-more" th:if="${#lists.size(due) > 3}" th:href="@{/calendar(month=${month},date=${day.date})} + '#selectedDay'" th:text="'+' + ${#lists.size(due) - 2} + ' more'"></a>
+                        </div>
                     </div>
                 </div>
-                <div class="calendar-legend mt-3"><span><span class="payment-count me-1">1</span> inflows</span><span><span class="payment-count out me-1">1</span> outflows</span><span><span class="bill-chip me-1"><i class="bi bi-receipt" aria-hidden="true"></i>1</span> bills due</span><span>The amount below each count is the daily total.</span></div>
+                <div class="calendar-legend mt-3"><span><span class="payment-count me-1">1</span> inflows</span><span><span class="payment-count out me-1">1</span> outflows</span><span><span class="bill-chip me-1"><i class="bi bi-receipt" aria-hidden="true"></i>1</span> bills due</span><span class="flow-plan"><span class="status-pill badge-plan me-1">Name</span> payment plan installment due; click it to open the plan</span><span>The amount below each count is the daily total.</span></div>
             </div>
         </section>
         <aside class="col-12 col-xl-4">
@@ -245,9 +270,19 @@
                 <div id="selectedDayContent" class="hover-expand-card__content" aria-hidden="true" inert>
                   <div class="hover-expand-card__inner">
                     <div class="hover-expand-card__body">
-                <div th:if="${#lists.isEmpty(selectedPayments) and #lists.isEmpty(billSelectedDay)}" class="text-center text-muted py-4">
+                <div th:if="${#lists.isEmpty(selectedPayments) and #lists.isEmpty(billSelectedDay) and (planSelectedDay == null or #lists.isEmpty(planSelectedDay))}" class="text-center text-muted py-4">
                     <i class="bi bi-receipt fs-3 d-block mb-2"></i>No transactions on this day.
                 </div>
+                <a th:each="due : ${planSelectedDay}" class="list-row px-0 plan-line flow-plan" th:href="${due.href}">
+                    <span class="row-id">
+                        <span class="avatar" aria-hidden="true"><i class="bi bi-arrow-repeat"></i></span>
+                        <span class="min-w-0">
+                            <span class="row-title d-block" th:text="${due.name}"></span>
+                            <span class="small text-muted d-block" th:text="(${due.overdue} ? 'Installment overdue' : 'Installment due') + ' · ' + ${due.position} + ' · ' + ${due.label}"></span>
+                        </span>
+                    </span>
+                    <span class="amt" th:text="'$' + ${#numbers.formatDecimal(due.amount, 1, 'COMMA', 2, 'POINT')}"></span>
+                </a>
                 <div th:each="due : ${billSelectedDay}" class="list-row px-0">
                     <div class="row-id">
                         <span class="avatar tone-amber" aria-hidden="true"><i class="bi bi-receipt"></i></span>
@@ -513,14 +548,18 @@
     (function () {
         var inBox = document.getElementById('toggleInflows');
         var outBox = document.getElementById('toggleOutflows');
+        var planBox = document.getElementById('togglePlans');
         function load(key) { try { return localStorage.getItem(key) !== '0'; } catch (e) { return true; } }
         function save(key, on) { try { localStorage.setItem(key, on ? '1' : '0'); } catch (e) { /* not persisted */ } }
         function apply() {
             document.body.classList.toggle('hide-in', !inBox.checked);
             document.body.classList.toggle('hide-out', !outBox.checked);
+            document.body.classList.toggle('hide-plans', !planBox.checked);
         }
         inBox.checked = load('calendarInflows');
         outBox.checked = load('calendarOutflows');
+        planBox.checked = load('calendarPlans');
+        planBox.addEventListener('change', function () { save('calendarPlans', planBox.checked); apply(); });
         inBox.addEventListener('change', function () { save('calendarInflows', inBox.checked); apply(); });
         outBox.addEventListener('change', function () { save('calendarOutflows', outBox.checked); apply(); });
         apply();
@@ -649,6 +688,10 @@
         var details = /*[[${dayDetails}]]*/ {};
         // Recurring bills still waiting to be paid, by day: {id, name, amount, mode, overdue}.
         var billsDue = /*[[${billDetails}]]*/ {};
+        // Payment plan installments still expected, by day: {memberId, name, amount, description, label, position, overdue, href}.
+        var plansDue = /*[[${planDetails}]]*/ {};
+        var planBox = document.getElementById('togglePlans');
+        function plansOn(iso) { return planBox.checked ? plansDue[iso] || [] : []; }
         var month = /*[[${month}]]*/ '';
         var peek = document.getElementById('dayPeek');
         var fullTitle = document.getElementById('dayFullTitle');
@@ -702,7 +745,9 @@
             var head = node('div', 'peek-head');
             head.appendChild(node('span', 'peek-title', shortDate(iso)));
             var dueCount = (billsDue[iso] || []).length;
-            head.appendChild(node('span', 'peek-count', plural(s.visible.length, 'transaction') + (dueCount ? ' · ' + plural(dueCount, 'bill') : '')));
+            var plans = plansOn(iso);
+            head.appendChild(node('span', 'peek-count', plural(s.visible.length, 'transaction') + (dueCount ? ' · ' + plural(dueCount, 'bill') : '')
+                + (plans.length ? ' · ' + plural(plans.length, 'installment') : '')));
             peek.appendChild(head);
 
             var totals = node('div', 'peek-totals');
@@ -718,6 +763,8 @@
                 return { label: detail || e.name || 'Transaction', amount: e.amount, kind: e.amount < 0 ? 'out' : 'in', size: Math.abs(e.amount) };
             }).concat(due.map(function (b) {
                 return { label: b.name, amount: b.amount, kind: 'bill', tag: b.overdue ? 'Overdue' : 'Bill', size: b.amount };
+            })).concat(plans.map(function (p) {
+                return { label: p.name, amount: p.amount, kind: 'plan', tag: p.overdue ? 'Overdue' : 'Plan', size: p.amount };
             })).sort(function (a, b) { return b.size - a.size; });
             var limit = rows.length === PEEK_ROWS + 1 ? rows.length : PEEK_ROWS;
             var shown = rows.slice(0, limit);
@@ -730,7 +777,7 @@
                     who.appendChild(node('span', 'peek-label', row.label));
                     if (row.tag) who.appendChild(node('span', 'peek-tag' + (row.tag === 'Overdue' ? ' is-overdue' : ''), row.tag));
                     li.appendChild(who);
-                    li.appendChild(node('span', 'amt ' + (row.kind === 'bill' ? '' : row.kind), row.kind === 'bill' ? money.format(row.amount) : signed(row.amount)));
+                    li.appendChild(node('span', 'amt ' + (row.tag ? '' : row.kind), row.tag ? money.format(row.amount) : signed(row.amount)));
                     list.appendChild(li);
                 });
                 peek.appendChild(list);
@@ -794,7 +841,8 @@
             var dueCount = (billsDue[iso] || []).length;
             fullSub.textContent = (!s.all.length ? 'No transactions recorded on this day'
                 : plural(s.visible.length, 'transaction') + (hidden ? ' shown of ' + s.all.length : ''))
-                + (dueCount ? ' · ' + plural(dueCount, 'bill') + ' due' : '');
+                + (dueCount ? ' · ' + plural(dueCount, 'bill') + ' due' : '')
+                + (plansOn(iso).length ? ' · ' + plural(plansOn(iso).length, 'plan installment') + ' due' : '');
             fullBody.textContent = '';
 
             if (!s.showIn && s.inflows.length) fullBody.appendChild(filterNote(plural(s.inflows.length, 'inflow') + ' hidden by your calendar filter.', 'Show inflows', inBox));
@@ -813,6 +861,29 @@
             if (s.showOut) cols.appendChild(column('Money out', s.outflows, s.outTotal, 'out', 'No outflows on this day.'));
             if (cols.childNodes.length) fullBody.appendChild(cols);
             else fullBody.appendChild(node('div', 'expand-empty', 'Inflows and outflows are both switched off.'));
+
+            var plans = plansOn(iso);
+            if (plans.length) {
+                var planCol = node('section', 'expand-col mt-4');
+                var ph = node('h3');
+                ph.appendChild(node('span', null, 'Payment plan installments (' + plans.length + ')'));
+                ph.appendChild(node('span', 'amt', money.format(plans.reduce(function (t, p) { return t + p.amount; }, 0))));
+                planCol.appendChild(ph);
+                var planUl = node('ul', 'expand-list');
+                plans.forEach(function (p) {
+                    var li = node('li');
+                    var left = node('div', 'min-w-0');
+                    var link = node('a', 'who', p.name);
+                    link.href = p.href;
+                    left.appendChild(link);
+                    left.appendChild(node('div', 'what', [p.overdue ? 'Overdue' : 'Due', p.position, p.label, p.description].join(' · ')));
+                    li.appendChild(left);
+                    li.appendChild(node('span', 'amt', money.format(p.amount)));
+                    planUl.appendChild(li);
+                });
+                planCol.appendChild(planUl);
+                fullBody.appendChild(planCol);
+            }
 
             var due = billsDue[iso] || [];
             if (due.length) {
@@ -847,7 +918,7 @@
             hoverTarget: function (link) { return link.closest('.day-cell'); },
             anchor: function (link) { return link.closest('.day-cell'); },
             onAnchor: function (cell, on) { cell.classList.toggle('is-peeking', on); },
-            hasPreview: function (iso) { return Boolean(details[iso] || billsDue[iso]); },
+            hasPreview: function (iso) { return Boolean(details[iso] || billsDue[iso] || plansOn(iso).length); },
             renderPeek: renderPeek,
             renderPanel: renderPanel,
             returnRect: function (iso) { var cell = cellFor(iso); return cell ? cell.getBoundingClientRect() : null; }
@@ -862,7 +933,7 @@
                 }
             });
         });
-        [inBox, outBox].forEach(function (box) { box.addEventListener('change', view.refresh); });
+        [inBox, outBox, planBox].forEach(function (box) { box.addEventListener('change', view.refresh); });
     })();
 </script>
 </body>

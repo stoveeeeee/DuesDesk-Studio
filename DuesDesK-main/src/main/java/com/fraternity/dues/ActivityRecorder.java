@@ -45,7 +45,7 @@ final class ActivityRecorder {
             Map.entry("autoSendEnabled", "Automatic reminders"), Map.entry("ihqBillAmount", "IHQ bill"),
             Map.entry("ihqStartDate", "IHQ start date"), Map.entry("reconciliationStatus", "Reconciliation"),
             Map.entry("reconciledMemberId", "Matched member"), Map.entry("chairMemberId", "Chair member"),
-            Map.entry("budgetCap", "Budget cap"), Map.entry("membershipStatus", "Roster"), Map.entry("linkedMemberId", "Linked member"));
+            Map.entry("budgetCap", "Budget cap"), Map.entry("paymentPlan", "Payment plan"), Map.entry("membershipStatus", "Roster"), Map.entry("linkedMemberId", "Linked member"));
 
     static final Map<String, Kind> SECTIONS;
 
@@ -55,7 +55,7 @@ final class ActivityRecorder {
         Kind payment = new Kind("Payment", "Payments", "idempotencyKey", text("description"), Map.of(), Set.of(),
                 Set.of("amount"), number("amount"));
         Kind installment = new Kind("Installment", "Payment plans", "id",
-                node -> firstNonBlank(text(node, "description"), "Installment due " + text(node, "dueDate")), Map.of(), Set.of(),
+                node -> firstNonBlank(text(node, "description"), "Installment due " + text(node, "dueDate")), Map.of(), Set.of("planId"),
                 Set.of("amount", "paidAmount"), number("amount"));
         Kind credit = new Kind("Credit", "Credits & discounts", "id", text("description"), Map.of(), Set.of(),
                 Set.of("amount"), number("amount"));
@@ -70,7 +70,7 @@ final class ActivityRecorder {
         Kind member = new Kind("Member", "Members", "id", text("name"), memberChildren,
                 Set.of("status", "lastTextedDate"), MEMBER_BALANCE, node -> null);
         Kind archived = new Kind("Archived member", "Members", "id", text("name"), Map.of(),
-                Set.of("status", "lastTextedDate", "charges", "paymentHistory", "installments", "credits", "reminderLog"),
+                Set.of("status", "lastTextedDate", "charges", "paymentHistory", "installments", "paymentPlan", "credits", "reminderLog"),
                 MEMBER_BALANCE, node -> null);
         Kind rentCharge = new Kind("Rent charge", "Rent", "id", text("description"), Map.of(), Set.of(),
                 Set.of("amount", "pastDueAmount", "paidAmount"), number("amount"));
@@ -445,6 +445,7 @@ final class ActivityRecorder {
 
     private static String display(String field, Kind kind, JsonNode value) {
         if (value == null || value.isNull()) return "(blank)";
+        if ("paymentPlan".equals(field) && value.isObject()) return PaymentPlans.describe(value);
         if (value.isNumber() && kind.money().contains(field)) return money(value.asDouble());
         if (value.isBoolean()) return value.asBoolean() ? "On" : "Off";
         if (value.isTextual()) return value.asText().isBlank() ? "(blank)" : clip(value.asText(), 160);

@@ -27,6 +27,11 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/charges/apply", "Add charge");
         source("/members/adjustments", "Fine or discount");
         source("/charge-presets/[^/]+/remove", "Remove charge preset");
+        source("/members/[^/]+/status", "Change member status");
+        source("/members/[^/]+/plan", "Payment plan");
+        source("/members/[^/]+/plan/pause", "Pause payment plan");
+        source("/members/[^/]+/plan/resume", "Resume payment plan");
+        source("/members/[^/]+/plan/cancel", "Cancel payment plan");
         source("/members/[^/]+/installments", "Payment plan");
         source("/members/[^/]+/installments/[^/]+/remove", "Remove installment");
         source("/members/[^/]+/social-clearance", "Social clearance vouch");
