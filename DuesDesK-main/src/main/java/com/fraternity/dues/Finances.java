@@ -43,6 +43,11 @@ public final class Finances {
         return Money.cents(members.stream().mapToDouble(Member::getTotalOwed).sum());
     }
 
+    /** Money these members paid ahead. It is not taken off {@link #owed}; GreekBill's total is owed less this. */
+    public static double credit(Collection<Member> members) {
+        return Money.cents(members.stream().mapToDouble(Member::getCreditBalance).sum());
+    }
+
     /** Percent of everything billed to these members that has been paid; 100 when nothing has been billed. */
     public static double collectionRate(Collection<Member> members) {
         double collected = duesCollected(members);

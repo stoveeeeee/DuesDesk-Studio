@@ -260,6 +260,7 @@ public class TextQueueService {
     /** Notes a reply; the treasurer may leave out what it said. */
     public Conversation reply(String personId, String body) {
         String text = body == null ? "" : body.strip();
+        if (personId == null) return refused("That person is no longer in DuesDesk.");
         if (text.length() > MAX_MESSAGE) return refused("Keep the reply under 1,600 characters.");
         if (!store.recordReply(personId, text)) return refused("That person is no longer in DuesDesk.");
         return conversation(personId);

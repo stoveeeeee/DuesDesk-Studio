@@ -10,9 +10,11 @@
     <style>
         .import-table td, .import-table th { vertical-align: middle; }
         .import-table .pick { width: 2.75rem; }
+        /* The same column widths in every group, so amounts line up down the page. */
+        @media (min-width: 768px) { .import-table { table-layout: fixed; } .import-table .amounts { width: 16%; } .import-table .decide { width: 38%; } }
         .import-table .amounts { white-space: nowrap; }
         .import-table .decide { min-width: 15rem; }
-        .import-table .who { min-width: 12rem; overflow-wrap: anywhere; }
+        .import-table .who { min-width: 11rem; overflow-wrap: anywhere; }
         .import-row.is-off .amounts, .import-row.is-off .outcome { opacity: .55; }
         .import-bar { position: sticky; bottom: .75rem; z-index: 20; }
         .import-options { display: grid; gap: .35rem; }
@@ -22,7 +24,7 @@
 </head>
 <body>
     <div th:replace="~{fragments :: appHeader('upload')}"></div>
-<main class="container-xxl px-3 px-md-4 py-4 pb-5" id="importReview" th:attr="data-token=${review.token}">
+<main class="container-xxl px-3 px-md-4 py-4 pb-5" id="importReview" th:attr="data-file-total=${review.fileTotal}">
     <div th:if="${toast}" class="alert shadow-sm" th:classappend="${toastTone == 'warning'} ? 'alert-warning' : 'alert-success'" role="status" th:text="${toast}"></div>
     <div class="page-header">
         <div>
@@ -77,7 +79,7 @@
             </div>
             <div class="table-responsive">
                 <table class="table table-fintech import-table mb-0">
-                    <thead><tr><th class="pick"><span class="visually-hidden">Include</span></th><th>Account</th><th class="text-end">In DuesDesk</th><th class="text-end">In GreekBill</th><th>What to do</th></tr></thead>
+                    <thead><tr><th class="pick"><span class="visually-hidden">Include</span></th><th class="who">Account</th><th class="text-end amounts">In DuesDesk</th><th class="text-end amounts">In GreekBill</th><th class="decide">What to do</th></tr></thead>
                     <tbody>
                     <tr class="import-row" th:each="item : ${group.items}"
                         th:attr="data-row=${item.row},data-state=${item.state},data-member=${item.memberId},data-before=${item.before},data-after=${item.after},data-keep=${item.state == 'CHANGE' and !item.ticked and item.note != ''}">
@@ -149,9 +151,9 @@
         </div>
     </section>
 </main>
-<script th:inline="javascript">
+<script th:inline="none">
 (function () {
-    var fileTotal = /*[[${review.fileTotal}]]*/ 0;
+    var fileTotal = Number(document.getElementById('importReview').dataset.fileTotal);
     var rows = Array.prototype.slice.call(document.querySelectorAll('.import-row'));
     var lower = document.getElementById('lowerDefault');
     var apply = document.getElementById('importApply');

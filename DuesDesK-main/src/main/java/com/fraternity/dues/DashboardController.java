@@ -286,7 +286,7 @@ public class DashboardController {
         if (expense != null) {
             double ihqRemaining = Finances.ihqProgress(store).remaining();
             model.addAttribute("expense", expense);
-            if (Double.isFinite(expense) && expense > 0) {
+            if (Money.allowed(expense) && expense > 0) {
                 if (purpose.isBlank() || purpose.length() > 160) {
                     model.addAttribute("expenseError", "Describe the purchase in 1 to 160 characters.");
                 } else if (!Set.of("routine", "soon", "urgent", "emergency").contains(urgency)) {
@@ -363,7 +363,7 @@ public class DashboardController {
                                              @RequestParam(defaultValue = "") String startDate,
                                              @RequestParam(defaultValue = "") String dueDate,
                                              RedirectAttributes redirect) {
-        if (!Double.isFinite(amount) || amount < 0) {
+        if (!Money.allowed(amount) || amount < 0) {
             redirect.addFlashAttribute("toast", "Enter an IHQ bill amount of zero or more.");
             return "redirect:/";
         }
@@ -1056,7 +1056,7 @@ public class DashboardController {
         List<DashStat> catalog = new ArrayList<>();
         String g = "Dues Overview";
         catalog.add(new DashStat("inflow", g, "Monthly Cash Inflow", money(inflow), "Dues paid since " + LocalDate.now().withDayOfMonth(1).format(DateTimeFormatter.ofPattern("MMMM d", java.util.Locale.US)), null, "bi-arrow-down-left-circle", "emerald"));
-        catalog.add(new DashStat("balance", g, "Total Semester Balance", money(owed), "Everything the roster still owes", null, "bi-wallet2", "blue"));
+        catalog.add(new DashStat("balance", g, "Total Semester Balance", money(owed), Money.positive(Finances.credit(all)) ? "Before " + money(Finances.credit(all)) + " held as credit" : "Everything the roster still owes", null, "bi-wallet2", "blue"));
         catalog.add(new DashStat("pastdue", g, "Actively Past Due", money(pastDue), late + " delinquent members", null, "bi-exclamation-triangle", "rose"));
         catalog.add(new DashStat("rate", g, "Collection Rate", percent(rate), paid + " Paid · " + plan + " Plan · " + late + " Late",
                 Math.max(0, Math.min(100, rate)), "bi-pie-chart", "slate"));
@@ -1431,10 +1431,10 @@ public class DashboardController {
                 || cloudBackupFolder.length() > 1000 || cloudBackupRetentionDays < 1
                 || cloudBackupRetentionDays > 365 || lateFeeGraceDays < 0 || lateFeeGraceDays > 365
                 || !Set.of("FIXED", "PERCENT").contains(lateFeeType)
-                || !Double.isFinite(lateFeeAmount) || lateFeeAmount < 0
+                || !Money.allowed(lateFeeAmount) || lateFeeAmount < 0
                 || ("PERCENT".equals(lateFeeType) && lateFeeAmount > 100)
-                || !Double.isFinite(socialClearanceTolerance) || socialClearanceTolerance < 0
-                || socialClearanceTolerance > 100_000 || !Double.isFinite(openingCashBalance)
+                || !Money.allowed(socialClearanceTolerance) || socialClearanceTolerance < 0
+                || socialClearanceTolerance > 100_000 || !Money.allowed(openingCashBalance)
                 || openingCashBalance < 0 || upcomingBills.length() > 4000
                 || !validUpcomingBills(upcomingBills)) {
             redirect.addFlashAttribute("toast", "Check backup folder, late-fee, clearance, cash, and upcoming bill settings.");
@@ -1468,7 +1468,7 @@ public class DashboardController {
             try {
                 LocalDate.parse(fields[1].trim());
                 double amount = Double.parseDouble(fields[2].trim());
-                if (!Double.isFinite(amount) || amount < 0) return false;
+                if (!Money.allowed(amount) || amount < 0) return false;
             } catch (RuntimeException e) {
                 return false;
             }
@@ -1771,7 +1771,7 @@ public class DashboardController {
         try {
             LocalDate.parse(date);
             if (description == null || description.isBlank() || description.length() > 200
-                    || !Double.isFinite(amount) || amount <= 0) {
+                    || !Money.allowed(amount) || amount <= 0) {
                 throw new IllegalArgumentException("Enter a description and a valid amount.");
             }
             receiptName = receipt == null || receipt.isEmpty() ? null : store.saveReceipt(receipt);
@@ -1862,7 +1862,7 @@ public class DashboardController {
             } catch (DateTimeParseException | NumberFormatException e) {
                 amount = -1;
             }
-            if (description.isEmpty() || description.length() > 200 || !Double.isFinite(amount) || amount <= 0) {
+            if (description.isEmpty() || description.length() > 200 || !Money.allowed(amount) || amount <= 0) {
                 redirect.addFlashAttribute("toast", "Charge " + (i + 1) + ": enter a date, a description and an amount greater than zero. Nothing was saved.");
                 return back;
             }
@@ -1969,8 +1969,8 @@ public class DashboardController {
                             @RequestParam(defaultValue = "") String email,
                             RedirectAttributes redirect) {
         if (name.isBlank() || name.length() > 120 || phoneNumber.length() > 40
-                || !Double.isFinite(totalOwed)
-                || !Double.isFinite(pastDueBalance) || !Double.isFinite(paidThisMonth)
+                || !Money.allowed(totalOwed)
+                || !Money.allowed(pastDueBalance) || !Money.allowed(paidThisMonth)
                 || totalOwed < 0 || pastDueBalance < 0 || pastDueBalance > totalOwed || paidThisMonth < 0) {
             redirect.addFlashAttribute("toast", "Enter valid member details and non-negative balances (past due cannot exceed total owed).");
             return "redirect:/";
@@ -2019,8 +2019,8 @@ public class DashboardController {
             return back;
         }
         if (name.isBlank() || name.length() > 120 || phoneNumber.length() > 40
-                || !Double.isFinite(totalOwed) || !Double.isFinite(pastDueBalance)
-                || !Double.isFinite(paidThisMonth) || totalOwed < 0 || pastDueBalance < 0 || paidThisMonth < 0
+                || !Money.allowed(totalOwed) || !Money.allowed(pastDueBalance)
+                || !Money.allowed(paidThisMonth) || totalOwed < 0 || pastDueBalance < 0 || paidThisMonth < 0
                 || pastDueBalance > totalOwed) {
             redirect.addFlashAttribute("toast", "Enter a name and valid non-negative balances (past due cannot exceed total owed).");
             return back;
@@ -2128,7 +2128,7 @@ public class DashboardController {
                             @RequestParam(defaultValue = "") String back,
                             RedirectAttributes redirect) {
         String done = "redirect:" + ActivityController.safeBack(back, "/charges");
-        if (description.isBlank() || description.length() > 200 || !Double.isFinite(amount) || amount <= 0) {
+        if (description.isBlank() || description.length() > 200 || !Money.allowed(amount) || amount <= 0) {
             redirect.addFlashAttribute("toast", "Enter a charge description and an amount greater than zero.");
             return done;
         }
@@ -2157,7 +2157,7 @@ public class DashboardController {
                                                @RequestParam(defaultValue = "") String back,
                                                RedirectAttributes redirect) {
         String done = "redirect:" + ActivityController.safeBack(back, "/charges");
-        if (description.isBlank() || description.length() > 200 || !Double.isFinite(amount) || amount <= 0) {
+        if (description.isBlank() || description.length() > 200 || !Money.allowed(amount) || amount <= 0) {
             redirect.addFlashAttribute("toast", "Enter a charge description and an amount greater than zero.");
             return done;
         }
@@ -2399,7 +2399,7 @@ public class DashboardController {
             redirect.addFlashAttribute("toast", "Choose a valid payment date.");
             return "redirect:/calendar";
         }
-        if (!Double.isFinite(amount) || amount <= 0 || description.isBlank() || description.length() > 200) {
+        if (!Money.allowed(amount) || amount <= 0 || description.isBlank() || description.length() > 200) {
             redirect.addFlashAttribute("toast", "Enter a payment description and an amount greater than zero.");
             return "redirect:/calendar?month=" + YearMonth.from(paymentDate);
         }
@@ -2446,7 +2446,7 @@ public class DashboardController {
             redirect.addFlashAttribute("toast", "Choose a category for this " + (inflow ? "inflow." : "outflow."));
             return back;
         }
-        if (!Double.isFinite(amount) || amount <= 0 || description.length() > 200 || party.length() > 120) {
+        if (!Money.allowed(amount) || amount <= 0 || description.length() > 200 || party.length() > 120) {
             redirect.addFlashAttribute("toast", "Enter an amount greater than zero (description up to 200 characters).");
             return back;
         }

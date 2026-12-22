@@ -68,7 +68,7 @@ public class RentController {
 
     private boolean invalid(String name, String phone, String room, double rent, double balance, double paid) {
         return name.isBlank() || name.length() > 120 || phone.length() > 40 || room.length() > 60
-                || !Double.isFinite(rent) || !Double.isFinite(balance) || !Double.isFinite(paid)
+                || !Money.allowed(rent) || !Money.allowed(balance) || !Money.allowed(paid)
                 || rent < 0 || balance < 0 || paid < 0;
     }
 
@@ -177,7 +177,7 @@ public class RentController {
         } catch (java.time.format.DateTimeParseException e) {
             paidOn = null;
         }
-        if (!Double.isFinite(amount) || amount <= 0 || paidOn == null || paidOn.isAfter(java.time.LocalDate.now())) {
+        if (!Money.allowed(amount) || amount <= 0 || paidOn == null || paidOn.isAfter(java.time.LocalDate.now())) {
             redirect.addFlashAttribute("toast", "Enter a payment amount greater than zero, and a date no later than today.");
             return "redirect:/rent";
         }
@@ -195,7 +195,7 @@ public class RentController {
                                           @RequestParam double amount,
                                           @RequestParam(defaultValue = "") String dueDate,
                                           RedirectAttributes redirect) {
-        if (description.isBlank() || description.length() > 200 || !Double.isFinite(amount) || amount <= 0) {
+        if (description.isBlank() || description.length() > 200 || !Money.allowed(amount) || amount <= 0) {
             redirect.addFlashAttribute("toast", "Enter a charge description and an amount greater than zero.");
             return "redirect:/rent#rentCharges";
         }

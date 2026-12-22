@@ -12,8 +12,11 @@ Java is in `DuesDesK-main/src/main/java/com/fraternity/dues`. `Store.java` and `
 | Subject | File |
 | --- | --- |
 | All saved data, every change to it, undo on a failed save | `Store` |
+| Chapter-wide amounts: cash, collected, owed, collection rate, IHQ, bills | `Finances` (no saved state) |
+| GreekBill PDF or CSV: reading, review, applying | `GreekBillPdfParser`, `GreekBillCsvParser`, `GreekBillImportService`, `Store.applyGreekBill` |
 | Plan dates, scheduled / overdue / paid entries, what is due next | `PaymentPlans` (no saved state) |
 | Dues, Calendar, Cash Flow, plan and reconciliation pages | `DashboardController` |
+| Text conversations and replies | `TextMessage`, `Store.getTexts`, `Store.recordReply` |
 | Who is in the text queue, `{firstName}` tokens, logging a text | `TextQueueService`, `TextQueueController` |
 | Reminder texts, dry run, message log, `{{pay_links}}` templates | `SmsService` |
 | Automated SMS (optional): the interface, Textbelt, its settings | `SmsProvider`, `TextbeltSmsProvider`, `SmsSettingsController` |
@@ -28,13 +31,17 @@ Java is in `DuesDesK-main/src/main/java/com/fraternity/dues`. `Store.java` and `
 2. A paid calendar entry describes a payment that is already in that day's total. It adds nothing. `counted=false` marks one with no payment behind it (a discount, or an old save with no date).
 3. Installments note what paid them in `receipts`. Every payment must go through `Store` so that `allocateInstallmentPayment` runs.
 4. Marking an installment paid and later importing the same deposit must stay one payment. See `tiedToRecordedPayment` and `waitingDeposit`.
-5. Compare amounts with the `Money` helpers, not `==` or `>`.
+5. Never add up a chapter-wide amount in a controller or document. Use `Finances`, or add a method there; `AccountingRulesTest` checks that pages agree.
+6. A payment above the balance becomes `creditBalance`, and the next charge uses it. A member never owes and has credit at once, and past due never exceeds what is owed. Change balances with `addToBalance`.
+7. `paidThisMonth` is calculated from dated payments plus `paidUnlisted` (amounts marked paid with no payment). Don't set it directly.
+8. An import never writes a balance over another. A higher one is added as a charge, a lower one as a payment or credit, and only for accounts ticked in the review.
+9. Compare amounts with the `Money` helpers, not `==` or `>`.
 
 ## Saved data
 
 - It is one JSON file. Older files must keep loading: give new fields a default, leave them out of the file when empty (`@JsonInclude`), and put `@JsonIgnore` on calculated getters.
 - The loader refuses unknown keys on purpose, so an unrelated file can't be imported as a backup. When you remove a saved field, make the loader skip it, as `RetiredSmsKeys` does.
-- A change in `Store` updates memory, saves, and puts everything back if the save fails. Copy the pattern of a nearby method, including the restore, and test it with an unwritable path.
+- A change in `Store` updates memory, saves, and puts everything back if the save fails. Use `Store.change(record, () -> …)`, which does all of that, and test it with an unwritable path.
 - Add new housekeeping fields to the ignored list in `ActivityRecorder`, or they appear in the activity log.
-- Text dates: `lastRemindedAt` is set when a text really went out or the treasurer said so. A simulated text must not set it.
+- Text dates: `lastRemindedAt` is set when a text really went out or the treasurer said so. A simulated text must not set it, and is not added to the conversation.
 - `PlanCalendarTest` and `TextQueueServiceTest` show how to open a `Store` on a temporary file, reopen it, and load an old save.

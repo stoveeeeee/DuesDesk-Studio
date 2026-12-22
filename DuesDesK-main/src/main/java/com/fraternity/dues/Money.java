@@ -21,6 +21,11 @@ public final class Money {
         return rounded == 0 ? 0.0 : rounded; // also turns -0.0 into 0.0
     }
 
+    /** Whether an amount someone typed can be real. A slip such as 1e99 would break every total it is added to. */
+    public static boolean allowed(double value) {
+        return Double.isFinite(value) && Math.abs(value) <= 10_000_000;
+    }
+
     /** True when the value is at least a cent, i.e. something is actually owed. */
     public static boolean positive(double value) {
         return value >= HALF_CENT;

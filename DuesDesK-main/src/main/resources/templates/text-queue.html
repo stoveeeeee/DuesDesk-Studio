@@ -159,7 +159,9 @@
             change(box, id, '/text-queue/reply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, body: input.value }) }, input)
                 .then(function () { save.disabled = false; });
         });
-        box.append(form, el('div', 'tq-note mt-1', 'Replies arrive in your own Messages app. DuesDesk can\'t read them, so note them here.'));
+        var automatic = data.lines.some(function (line) { return line.how === 'Sent automatically'; });
+        box.append(form, el('div', 'tq-note mt-1', 'Replies arrive in your own Messages app. DuesDesk can\'t read them, so note them here.'
+            + (automatic ? ' Replies to texts sent automatically don\'t reach you, so ask people to answer your own number.' : '')));
         list.scrollTop = list.scrollHeight;
     }
     function change(box, id, url, options, input) {
@@ -180,6 +182,10 @@
     window.duesDeskTexts = { show: show };
     document.addEventListener('show.bs.modal', function (event) {
         event.target.querySelectorAll('[data-texts-person]').forEach(function (box) { show(box, box.dataset.textsPerson); });
+    });
+    // A list drawn while its window was still closed had no height to scroll.
+    document.addEventListener('shown.bs.modal', function (event) {
+        event.target.querySelectorAll('.texts-list').forEach(function (list) { list.scrollTop = list.scrollHeight; });
     });
     document.addEventListener('duesdesk:texted', function (event) {
         document.querySelectorAll('[data-person]').forEach(function (box) { if (box.dataset.person === event.detail.id) show(box, event.detail.id); });

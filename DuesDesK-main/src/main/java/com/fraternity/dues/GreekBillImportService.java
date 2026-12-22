@@ -61,6 +61,9 @@ public class GreekBillImportService {
     /** Reads the file and returns the token of its review. Throws IllegalArgumentException, worded for the treasurer. */
     public synchronized String open(String fileName, byte[] bytes) {
         GreekBillCsvParser.Roster roster = GreekBillCsvParser.read(bytes);
+        if (roster.rows().stream().anyMatch(row -> !Money.allowed(row.balance()))) {
+            throw new IllegalArgumentException("That file has a balance over $10,000,000, so it can't be right. Nothing was changed.");
+        }
         if (roster.rows().isEmpty()) throw new IllegalArgumentException("DuesDesk found no members in that file. Nothing was changed.");
         Set<String> ids = new HashSet<>();
         for (GreekBillCsvParser.Row row : roster.rows()) {
