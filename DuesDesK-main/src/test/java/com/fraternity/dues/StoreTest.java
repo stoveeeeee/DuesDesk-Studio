@@ -137,13 +137,14 @@ class StoreTest {
     }
 
     @Test
-    void leftoverTwilioSettingsNeverStopTheDataFileFromOpening() throws Exception {
+    void leftoverSettingsOfOldSmsServicesNeverStopTheDataFileFromOpening() throws Exception {
         Path file = tempDir.resolve("twilio-store.json");
         Files.writeString(file, """
                 {"members":[{"id":"m1","name":"Alex Rivera","phoneNumber":"555-0101","totalOwed":300,"pastDueBalance":0,"paidThisMonth":0}],
                  "twilioCredentials":{"accountSid":"AC1","authToken":"secret-token","numbers":["+15551234567"]},
-                 "settings":{"ihqBillAmount":0,"smsTemplate":"Hello {name}","twilioAccountSid":"AC1","twilioEnabled":true},
-                 "smsLogs":[{"timestamp":"Oct 20, 10:00 AM","memberName":"Alex Rivera","phoneNumber":"555-0101","message":"Hi","deliveryMode":"TWILIO LIVE"}]}""");
+                 "settings":{"ihqBillAmount":0,"smsTemplate":"Hello {name}","twilioAccountSid":"AC1","twilioEnabled":true,"telnyxApiKey":"secret-token","telnyx":{"from":["+1"]}},
+                 "smsLogs":[{"timestamp":"Oct 20, 10:00 AM","memberName":"Alex Rivera","phoneNumber":"555-0101","message":"Hi","deliveryMode":"TWILIO LIVE"}],
+                 "savedTelnyxConnection":{"apiKey":"secret-token"}}""");
         Files.writeString(file.resolveSibling("twilio-store.json.twilio.json"), "{ not json");
 
         Store store = new Store();

@@ -16,7 +16,7 @@ Java is in `DuesDesK-main/src/main/java/com/fraternity/dues`. `Store.java` and `
 | Dues, Calendar, Cash Flow, plan and reconciliation pages | `DashboardController` |
 | Who is in the text queue, `{firstName}` tokens, logging a text | `TextQueueService`, `TextQueueController` |
 | Reminder texts, dry run, message log, `{{pay_links}}` templates | `SmsService` |
-| Automated Bulk SMS (optional): the interface, Telnyx, its settings | `SmsProvider`, `TelnyxSmsProvider`, `SmsSettingsController` |
+| Automated SMS (optional): the interface, Textbelt, its settings | `SmsProvider`, `TextbeltSmsProvider`, `SmsSettingsController` |
 | Encrypted keys and passwords, kept out of exports | `SecretFile`, used by `SmsCredentialStore` and `MailCredentialStore` |
 | Matching deposits to members | `PaymentMatcher` |
 | Venmo, Cash App, PayPal and Zelle links | `PaymentLinks` |
@@ -33,7 +33,7 @@ Java is in `DuesDesK-main/src/main/java/com/fraternity/dues`. `Store.java` and `
 ## Saved data
 
 - It is one JSON file. Older files must keep loading: give new fields a default, leave them out of the file when empty (`@JsonInclude`), and put `@JsonIgnore` on calculated getters.
-- The loader refuses unknown keys on purpose, so an unrelated file can't be imported as a backup. When you remove a saved field, make the loader skip it, as `RetiredTwilioKeys` does.
+- The loader refuses unknown keys on purpose, so an unrelated file can't be imported as a backup. When you remove a saved field, make the loader skip it, as `RetiredSmsKeys` does.
 - A change in `Store` updates memory, saves, and puts everything back if the save fails. Copy the pattern of a nearby method, including the restore, and test it with an unwritable path.
 - Add new housekeeping fields to the ignored list in `ActivityRecorder`, or they appear in the activity log.
 - Text dates: `lastRemindedAt` is set when a text really went out or the treasurer said so. A simulated text must not set it.

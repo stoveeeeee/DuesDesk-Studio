@@ -195,7 +195,7 @@ public class FinanceDocumentService {
                 + "2. Open Import & Export, choose Import saved data, select the .ddbk file, and enter its password.\n"
                 + "3. Keep the backup password separate from the package and share it securely with the incoming treasurer.\n"
                 + "4. Verify the roster, balances, settings, and ledger before continuing chapter operations.\n"
-                + "5. Texting works right away. If the chapter uses Automated Bulk SMS, enter its API key again in Settings; it is left out of backups on purpose.\n")
+                + "5. Texting works right away. If the chapter uses Automated SMS, enter its API key again in Settings; it is left out of backups on purpose.\n")
                 .getBytes(StandardCharsets.UTF_8);
         try (ByteArrayOutputStream bytes = new ByteArrayOutputStream();
              ZipOutputStream zip = new ZipOutputStream(bytes)) {

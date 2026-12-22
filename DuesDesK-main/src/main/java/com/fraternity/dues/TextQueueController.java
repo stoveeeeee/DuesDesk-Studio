@@ -35,8 +35,15 @@ public class TextQueueController {
     }
 
     @PostMapping("/text-queue/send")
-    public ResponseEntity<Map<String, Object>> send(@RequestBody TextQueueService.Sent sent) {
-        return respond(() -> service.autoSend(sent));
+    public ResponseEntity<TextQueueService.AutoSent> send(@RequestBody TextQueueService.Sent sent) {
+        TextQueueService.AutoSent result;
+        try {
+            result = service.autoSend(sent);
+        } catch (IllegalStateException e) {
+            LoggerFactory.getLogger(TextQueueController.class).error("Unable to record an automatic text", e);
+            result = TextQueueService.AutoSent.refused("The text may have gone out, but that could not be saved. Check the application log.");
+        }
+        return ResponseEntity.status(result.ok() ? 200 : 400).body(result);
     }
 
     @PostMapping("/text-queue/template")

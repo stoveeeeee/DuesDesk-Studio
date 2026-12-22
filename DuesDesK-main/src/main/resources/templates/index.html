@@ -883,8 +883,8 @@
         <div id="smsRemindersContent" class="hover-expand-card__content" aria-hidden="true" inert>
             <div class="hover-expand-card__inner">
                 <div class="hover-expand-card__body">
-                    <p class="section-subtitle mt-2 mb-3">Four steps that escalate on their own, so you don't have to chase anyone. The sequence follows each member's oldest unpaid charge or installment, runs the steps in order with each one waiting its turn, sends each step once, and writes every step to the member's reminder history. Texts go out through Automated Bulk SMS from <a href="/settings#messaging">Settings</a> and the daily text limit. Muted members get no texts, but notices and officer review still apply.</p>
-                    <p class="small fw-semibold text-danger mb-3" th:if="${settings.autoSendEnabled and !liveSmsEnabled}">The sequence runs every day, but Automated Bulk SMS is off, so its texts are only written to the log and reach nobody.</p>
+                    <p class="section-subtitle mt-2 mb-3">Four steps that escalate on their own, so you don't have to chase anyone. The sequence follows each member's oldest unpaid charge or installment, runs the steps in order with each one waiting its turn, sends each step once, and writes every step to the member's reminder history. Texts go out through Automated SMS from <a href="/settings#messaging">Settings</a> and the daily text limit. Muted members get no texts, but notices and officer review still apply.</p>
+                    <p class="small fw-semibold text-danger mb-3" th:if="${settings.autoSendEnabled and !liveSmsEnabled}">The sequence runs every day, but Automated SMS is off, so its texts are only written to the log and reach nobody.</p>
                     <form th:action="@{/settings}" method="post" id="sequenceForm">
                         <input type="hidden" name="sequenceForm" value="true">
                         <div class="d-flex flex-wrap align-items-end gap-3 mb-3">
@@ -1478,7 +1478,7 @@
         const reminderForm = document.getElementById('sendReminderPreviewForm');
         if (reminderForm) {
             reminderForm.addEventListener('submit', function (event) {
-                const delivery = reminderForm.dataset.live === 'true' ? 'Texts go out as real SMS messages through Automated Bulk SMS.' : 'Automated Bulk SMS is off, so texts in these steps are only written to the log. To text these members yourself, use "Text these members".';
+                const delivery = reminderForm.dataset.live === 'true' ? 'Texts go out as real SMS messages through Automated SMS.' : 'Automated SMS is off, so texts in these steps are only written to the log. To text these members yourself, use "Text these members".';
                 if (!window.confirm('Run today\'s reminder steps for ' + reminderForm.dataset.recipientCount + ' member(s)?\n\n' +
                     'Each step is written to the member\'s reminder history.\nSMS allowance remaining today: ' +
                     reminderForm.dataset.smsRemaining + '\n' + delivery)) {

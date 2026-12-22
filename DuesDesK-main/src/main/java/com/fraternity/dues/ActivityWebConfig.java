@@ -88,7 +88,7 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/settings/appearance", "Appearance");
         source("/settings/notifications", "Notification settings");
         source("/settings/payment-links", "Payment links");
-        source("/settings/sms(/.*)?", "Automated Bulk SMS");
+        source("/settings/sms(/.*)?", "Automated SMS");
         source("/settings/treasury", "Treasury settings");
         source("/settings/cloud-backup/.*", "Cloud backup");
         source("/settings", "Reminder settings");

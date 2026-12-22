@@ -26,17 +26,17 @@ public class Store {
             "#2563EB", "#4F46E5", "#7C3AED", "#C026D3", "#BE123C", "#C2410C",
             "#A16207", "#047857", "#0F766E", "#0E7490", "#DB2777", "#475569");
     @org.springframework.beans.factory.annotation.Value("${store.file.path}") private String DATA_FILE;
-    private final ObjectMapper mapper = new ObjectMapper().addHandler(new RetiredTwilioKeys());
+    private final ObjectMapper mapper = new ObjectMapper().addHandler(new RetiredSmsKeys());
 
     /**
-     * Skips Twilio settings left in a data file or backup, so they can't stop it from opening; the next save drops them.
+     * Skips settings for SMS services DuesDesk no longer uses, left in a data file or backup, so they can't stop it from opening; the next save drops them.
      * Any other unknown key is still refused, which keeps an unrelated file from being imported as a backup.
      */
-    private static final class RetiredTwilioKeys extends com.fasterxml.jackson.databind.deser.DeserializationProblemHandler {
+    private static final class RetiredSmsKeys extends com.fasterxml.jackson.databind.deser.DeserializationProblemHandler {
         @Override
         public boolean handleUnknownProperty(com.fasterxml.jackson.databind.DeserializationContext context, com.fasterxml.jackson.core.JsonParser parser,
                                              com.fasterxml.jackson.databind.JsonDeserializer<?> deserializer, Object target, String name) throws java.io.IOException {
-            if (!name.toLowerCase(java.util.Locale.ROOT).startsWith("twilio")) return false;
+            if (!name.toLowerCase(java.util.Locale.ROOT).matches(".*(twilio|telnyx).*")) return false;
             parser.skipChildren();
             return true;
         }

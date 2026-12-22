@@ -185,23 +185,35 @@ public class TextQueueService {
         return new Store.ChangeResult(true, textedLabel(now.toString(), ""));
     }
 
+    /**
+     * What one automatic send came to. {@code next} tells a list what to do: "go" on, "skip" a phone number that can't be
+     * texted, or "stop". {@code credits} is what is left, or "" when unknown.
+     */
+    public record AutoSent(boolean ok, String message, String next, String credits) {
+        static AutoSent refused(String message) {
+            return new AutoSent(false, message, "stop", "");
+        }
+    }
+
     /** Sends one queued text through the SMS provider. Refused unless a live connection is on: the queue never pretends to send. */
-    public Store.ChangeResult autoSend(Sent sent) {
-        if (!smsService.isLiveConfigured()) return Store.ChangeResult.refused("Automated Bulk SMS is off. Turn it on in Settings, or open the text in Messages.");
+    public AutoSent autoSend(Sent sent) {
+        if (!smsService.isLiveConfigured()) return AutoSent.refused("Automated SMS is off. Turn it on in Settings, or open the text in Messages.");
         if (sent.message() == null || sent.message().isBlank() || sent.message().length() > MAX_MESSAGE) {
-            return Store.ChangeResult.refused("Enter a message of up to 1,600 characters.");
+            return AutoSent.refused("Enter a message of up to 1,600 characters.");
         }
         SmsService.SendOutcome outcome;
         if ("resident".equals(sent.kind())) {
             Resident resident = store.findResidentById(sent.id()).orElse(null);
-            if (resident == null) return Store.ChangeResult.refused("That resident is no longer in the house.");
+            if (resident == null) return AutoSent.refused("That resident is no longer in the house.");
             outcome = smsService.sendQueued(resident, sent.message());
         } else {
             Member member = store.findMemberById(sent.id()).orElse(null);
-            if (member == null) return Store.ChangeResult.refused("That member is no longer on the roster.");
+            if (member == null) return AutoSent.refused("That member is no longer on the roster.");
             outcome = smsService.sendQueued(member, installments(member, sent), sent.message());
         }
-        return outcome.sent() ? new Store.ChangeResult(true, textedLabel(LocalDateTime.now().toString(), "")) : Store.ChangeResult.refused(outcome.outcome());
+        String next = outcome.stop() ? "stop" : outcome.sent() ? "go" : outcome.problem() == SmsProvider.Problem.NUMBER ? "skip" : "stop";
+        return new AutoSent(outcome.sent(), outcome.sent() ? textedLabel(LocalDateTime.now().toString(), "") : outcome.outcome(), next,
+                outcome.quotaRemaining() == null ? "" : TextbeltSmsProvider.credits(outcome.quotaRemaining()) + ".");
     }
 
     private static List<PaymentInstallment> installments(Member member, Sent sent) {

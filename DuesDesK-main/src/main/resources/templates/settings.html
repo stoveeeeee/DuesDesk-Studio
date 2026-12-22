@@ -20,7 +20,7 @@
         .settings-nav .bi { font-size: .95rem; opacity: .8; width: 1.2rem; text-align: center; }
         .settings-nav a.is-current .bi { color: var(--btn-primary-bg); opacity: 1; }
         .settings-nav-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
-        .old-twilio { margin-bottom: 1.25rem; padding: .85rem 1rem; border: 1px solid var(--status-warning-border); border-radius: 12px; background: var(--status-warning-bg); color: var(--text-primary); }
+        .old-sms { margin-bottom: 1.25rem; padding: .85rem 1rem; border: 1px solid var(--status-warning-border); border-radius: 12px; background: var(--status-warning-bg); color: var(--text-primary); }
         .settings-cta { margin: .5rem .25rem 0; padding: .9rem; border-radius: 14px; background: var(--shell-bg); color: var(--shell-text); }
         .settings-nav .settings-cta .btn { justify-content: center; padding: .4rem .85rem; background: #FFFFFF; color: #0F172A; font-weight: 600; }
         .settings-nav .settings-cta .btn::after { display: none; }
@@ -71,7 +71,7 @@
                 <a href="#smsLog"><i class="bi bi-journal-text" aria-hidden="true"></i>SMS dispatch log</a>
                 <div class="settings-cta">
                     <div class="label">Texting</div>
-                    <div class="value" th:text="${sms != null and sms.live()} ? 'Automated Bulk SMS is on' : 'Text queue: you tap send'">Text queue: you tap send</div>
+                    <div class="value" th:text="${sms != null and sms.live()} ? 'Automated SMS is on' : 'Text queue: you tap send'">Text queue: you tap send</div>
                     <a href="#messaging" class="btn btn-contrast btn-sm w-100">Texting options</a>
                 </div>
             </div>
@@ -137,45 +137,47 @@
             <section class="surface-card settings-section" id="messaging" aria-labelledby="smsTitle">
                 <div class="card-head">
                     <div>
-                        <h3 class="section-title" id="smsTitle">Automated Bulk SMS (optional)</h3>
-                        <p class="section-subtitle">You don't need this to text. The text queue opens each message in Messages or Phone Link, or as a QR code, for free and from your own number. Connect a Telnyx account only if you want DuesDesk to send texts by itself, including the automatic <a href="/#smsReminders">reminder sequence</a>.</p>
+                        <h3 class="section-title" id="smsTitle">Automated SMS (Textbelt)</h3>
+                        <p class="section-subtitle">Optional. The text queue already opens each message in Messages or Phone Link, or as a QR code, for free and from your own number. Add a <a href="https://textbelt.com" target="_blank" rel="noopener" data-external-link>Textbelt</a> key only if you want DuesDesk to send texts by itself, including the automatic <a href="/#smsReminders">reminder sequence</a>.</p>
                     </div>
                     <span class="badge-status" th:if="${sms != null}" th:classappend="${sms.live()} ? ' badge-paid' : ' badge-neutral'"
                           th:text="${sms.live()} ? (${sms.enabled()} ? 'On' : 'On, set by the server') : (${sms.saved()} ? 'Off' : 'Not set up')"></span>
                 </div>
                 <div class="card-body-pad">
-                    <div class="old-twilio" th:if="${sms != null and sms.oldTwilio()}" role="note">
-                        <p class="small mb-2"><strong>DuesDesk no longer uses Twilio.</strong> Texts won't go out through it any more. Your old Twilio Auth Token is still saved on this computer without encryption, so remove it here. If you don't use Twilio for anything else, also close the number and campaign there to stop their monthly fees.</p>
-                        <form th:action="@{/settings/sms/remove-twilio}" method="post"><button type="submit" class="btn btn-fintech-outline btn-sm">Remove old Twilio details</button></form>
+                    <div class="old-sms" th:if="${sms != null and sms.retired()}" role="note">
+                        <p class="small mb-2"><strong>Sign-in details from an older texting service are still on this computer.</strong> DuesDesk doesn't use them any more. If you still pay for a number there, close it on that service's website.</p>
+                        <form th:action="@{/settings/sms/remove-old}" method="post"><button type="submit" class="btn btn-fintech-outline btn-sm">Remove old details</button></form>
                     </div>
                     <form th:action="@{/settings/sms}" method="post" autocomplete="off">
-                        <div class="row g-3 mb-3">
-                            <div class="col-12 col-md-7">
-                                <label class="form-label-fintech" for="smsApiKey">Telnyx API key</label>
-                                <input id="smsApiKey" name="apiKey" type="password" class="form-control form-control-sm" autocomplete="new-password" maxlength="256"
-                                       th:placeholder="${sms != null and sms.saved()} ? 'Saved. Enter a new key to replace it.' : 'KEY…'">
-                            </div>
-                            <div class="col-12 col-md-5">
-                                <label class="form-label-fintech" for="smsFromNumber">Sender number</label>
-                                <input id="smsFromNumber" name="fromNumber" type="tel" class="form-control form-control-sm tabular-nums" autocomplete="off"
-                                       placeholder="+15551234567" th:value="${sms != null ? sms.fromNumber() : ''}">
-                            </div>
+                        <div class="mb-3">
+                            <label class="form-label-fintech" for="smsApiKey">Textbelt API key</label>
+                            <input id="smsApiKey" name="apiKey" type="password" class="form-control form-control-sm" autocomplete="new-password" maxlength="256" aria-describedby="smsKeyNote"
+                                   th:placeholder="${sms != null and sms.saved()} ? 'Saved. Enter a new key to replace it.' : 'Paste your key'">
                         </div>
                         <div class="form-check form-switch mb-2">
                             <input class="form-check-input" type="checkbox" role="switch" id="smsEnabled" name="enabled" value="true" th:checked="${sms != null and sms.enabled()}">
-                            <label class="form-check-label fw-semibold small" for="smsEnabled">Automated Bulk SMS</label>
+                            <label class="form-check-label fw-semibold small" for="smsEnabled">Send texts automatically</label>
                         </div>
-                        <p class="small text-muted mb-2">Telnyx charges for each text and for the number. US carriers block automated texts until the number is registered (10DLC), which has its own fees and can take days or weeks. Only text people who agreed to it.</p>
-                        <p class="small text-muted" th:if="${sms != null}">The API key is encrypted on this computer with a key kept in <span th:text="${sms.storeName()}">the system key store</span>. It is never included in exports or backups.</p>
-                        <div class="d-flex flex-wrap gap-2">
-                            <button type="submit" class="btn btn-fintech-primary btn-sm">Save connection</button>
-                            <button type="submit" th:if="${sms != null and (sms.saved() or sms.live())}" form="smsTestForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Testing…">Test connection</button>
-                            <button type="submit" th:if="${sms != null and sms.saved()}" form="smsDisconnectForm" class="btn btn-outline-danger btn-sm">Remove connection</button>
+                        <p class="small text-muted mb-2">If your reminder templates include payment URLs (Venmo/Cash App links), whitelist your key at <a href="https://textbelt.com/whitelist" target="_blank" rel="noopener" data-external-link>textbelt.com/whitelist</a> first. Keep messages under 160 characters (no emojis) to use 1 credit per text.</p>
+                        <p class="small text-muted" id="smsKeyNote" th:if="${sms != null}">The key is encrypted on this computer with a key kept in <span th:text="${sms.storeName()}">the system key store</span>. It is never included in exports or backups.</p>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <button type="submit" class="btn btn-fintech-primary btn-sm">Save</button>
+                            <th:block th:if="${sms != null and (sms.saved() or sms.live())}">
+                                <button type="submit" form="smsQuotaForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Checking…">Check Quota</button>
+                                <button type="submit" form="smsTestForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Testing…">Test Connection</button>
+                            </th:block>
+                            <button type="submit" th:if="${sms != null and sms.saved()}" form="smsDisconnectForm" class="btn btn-outline-danger btn-sm">Remove key</button>
+                            <th:block th:if="${sms != null and sms.quota() != null}">
+                                <span class="badge-status tabular-nums" id="smsQuota" th:classappend="${sms.quota().remaining() > 0} ? ' badge-paid' : ' badge-delinquent'"
+                                      th:text="|${#numbers.formatInteger(sms.quota().remaining(), 1, 'COMMA')} ${sms.quota().remaining() == 1 ? 'credit' : 'credits'} left|"></span>
+                                <span class="small text-muted tabular-nums" th:text="|as of ${#temporals.format(sms.quota().at(), 'h:mm a')}|"></span>
+                            </th:block>
                         </div>
                     </form>
+                    <form id="smsQuotaForm" th:action="@{/settings/sms/quota}" method="post"></form>
                     <form id="smsTestForm" th:action="@{/settings/sms/test}" method="post"></form>
                     <form id="smsDisconnectForm" th:action="@{/settings/sms/disconnect}" method="post"
-                          onsubmit="return confirm('Remove the saved API key and turn off Automated Bulk SMS?');"></form>
+                          onsubmit="return confirm('Remove the saved API key and turn off Automated SMS?');"></form>
                 </div>
             </section>
 
@@ -610,6 +612,17 @@
             }
         });
     }
+</script>
+<script>
+    // The desktop window can't follow web links itself; the computer's browser opens them.
+    document.querySelectorAll('[data-external-link]').forEach(function (link) {
+        link.addEventListener('click', function (event) {
+            if (window.desktopBridge && window.desktopBridge.openExternal) {
+                event.preventDefault();
+                window.desktopBridge.openExternal(link.href);
+            }
+        });
+    });
 </script>
 </body>
 </html>

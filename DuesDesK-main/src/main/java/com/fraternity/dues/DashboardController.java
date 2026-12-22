@@ -1264,6 +1264,7 @@ public class DashboardController {
         if (store.getSmsRemainingToday() == 0 && result.sent() < result.eligible()) {
             summary += " Daily SMS allowance reached.";
         }
+        summary += smsService.lastSendNote();
         redirect.addFlashAttribute("toast", summary);
         return "redirect:/#statusMessaging";
     }
@@ -1858,7 +1859,7 @@ public class DashboardController {
     public synchronized String sendReminderPreview(RedirectAttributes redirect) {
         int sent = smsService.sendReminderPreview();
         redirect.addFlashAttribute("toast", "Reminder preview dispatch complete: sent " + sent
-                + " messages. Remaining daily SMS allowance: " + store.getSmsRemainingToday() + ".");
+                + " messages. Remaining daily SMS allowance: " + store.getSmsRemainingToday() + "." + smsService.lastSendNote());
         return "redirect:/#smsReminders";
     }
 

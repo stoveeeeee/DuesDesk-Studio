@@ -98,6 +98,8 @@
     var drawer = $('textQueue'), message = $('tqMessage'), template = $('tqTemplateText'), status = $('tqStatus'), next = $('tqNext');
     var platform = navigator.platform || navigator.userAgent;
     var queue = null, at = 0, returnTo = null, busy = false, turn = 0;
+    // Credits left with the texting service, said after an automatic send.
+    var credits = '';
     // One entry per person: text (edited by hand, or null to follow the template) and logged (this text is already saved).
     var state = [];
 
@@ -278,10 +280,12 @@
     $('tqSkip').addEventListener('click', function () { go(at + 1); next.focus(); });
     $('tqBack').addEventListener('click', function () { go(at - 1); });
 
-    // Optional: DuesDesk sends the text itself, when Automated Bulk SMS is on in Settings.
+    // Optional: DuesDesk sends the text itself, when Automated SMS is on in Settings.
     function autoSend(i) {
+        var mine = queue;
         return post('/text-queue/send', payload(i, 'SENT')).then(function (result) {
-            if (result.ok) logged(i, result.message);
+            if (result.ok && queue === mine) logged(i, result.message); // The panel may have been closed meanwhile.
+            if (result.credits) credits = result.credits;
             return result;
         });
     }
@@ -293,25 +297,42 @@
         autoSend(i).then(function (result) {
             busy = false;
             if (queue !== mine) return;
-            if (result.ok) go(i + 1); else say(result.message, true);
+            if (!result.ok) { say(result.message, true); return; }
+            go(i + 1);
+            sayMore(credits);
         });
     });
+    function sayMore(text) { say([status.textContent, text].filter(Boolean).join(' ')); }
     $('tqAutoAll').addEventListener('click', function () {
         if (busy) return;
         busy = true;
+        var flagged = [], sent = 0;
         var mine = queue, waiting = state.map(function (item, i) { return item.logged ? -1 : i; }).filter(function (i) { return i >= 0; });
         var button = $('tqAutoAll');
         button.disabled = true;
         (function step(n) {
             if (queue !== mine) { busy = false; button.disabled = false; return; }
-            if (n === waiting.length) { busy = false; button.disabled = false; go(queue.recipients.length); return; }
+            if (n === waiting.length) {
+                busy = false;
+                button.disabled = false;
+                go(queue.recipients.length);
+                if (flagged.length) say([done() + ' of ' + queue.recipients.length + ' texted. Phone number not accepted: ' + flagged.join(', ') + '.', credits].join(' ').trim(), true);
+                else sayMore(credits);
+                return;
+            }
             go(waiting[n]);
             say('Sending ' + (n + 1) + ' of ' + waiting.length + '…');
             autoSend(waiting[n]).then(function (result) {
-                if (result.ok) { step(n + 1); return; }
+                if (result.ok) sent++;
+                if (result.next === 'skip' && queue === mine) flagged.push(queue.recipients[waiting[n]].name);
+                // An answer that can't be trusted stops the list too.
+                if (result.next === 'go' || result.next === 'skip' || (result.ok && n === waiting.length - 1)) { step(n + 1); return; }
                 busy = false;
                 button.disabled = false;
-                if (queue === mine) say(n + ' sent, then it stopped: ' + result.message, true);
+                if (queue !== mine) return;
+                if (result.ok) go(waiting[n + 1]);
+                say(sent + ' sent, then it stopped: ' + (result.ok ? 'that used the last Textbelt credit. ' + (waiting.length - n - 1) + ' still to text.' : result.message)
+                    + (flagged.length ? ' Phone number not accepted: ' + flagged.join(', ') + '.' : ''), true);
             });
         })(0);
     });
@@ -351,6 +372,7 @@
                 return;
             }
             queue = result;
+            credits = '';
             state = result.recipients.map(function () { return { text: null, logged: false }; });
             template.value = result.template;
             $('tqTemplate').open = false;

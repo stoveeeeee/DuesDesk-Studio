@@ -23,8 +23,8 @@ const args = [
     '-Dspring-boot.run.main-class=com.fraternity.dues.App',
     `"-Dspring-boot.run.arguments=--server.port=${port} --store.file.path=${store} --app.rate-limit.requests-per-minute=100000"`
 ];
-// Texts can only ever reach the stand-in Telnyx server that sms-settings.spec.js runs on this computer.
-const env = { ...process.env, SMS_SIMULATION_MODE: 'true', TELNYX_BASE_URL: `http://127.0.0.1:${Number(port) + 1000}/v2` };
+// Texts can only ever reach the stand-in Textbelt server that sms-settings.spec.js runs on this computer.
+const env = { ...process.env, SMS_SIMULATION_MODE: 'true', TEXTBELT_BASE_URL: `http://127.0.0.1:${Number(port) + 1000}` };
 const child = spawn('mvn', args, { cwd: app, stdio: 'inherit', shell: true, env });
 const stop = () => { if (!child.killed) child.kill(); };
 process.on('SIGINT', stop);

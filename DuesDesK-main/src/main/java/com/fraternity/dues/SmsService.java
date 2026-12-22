@@ -18,6 +18,8 @@ public class SmsService {
 
     /** Null in tests that only need message text: everything is then a dry run. */
     private final SmsProvider provider;
+    /** How the latest text went, or null when it was a dry run. A list of texts ends once this says so. */
+    private SmsProvider.Result last;
 
     private static final DateTimeFormatter DISPLAY_FMT = DateTimeFormatter.ofPattern("MMM dd, hh:mm a");
     public record ReminderCandidate(Member member, String dueDate, String reason, double amount) {}
@@ -66,17 +68,27 @@ public class SmsService {
     }
 
     /** What happened to one reminder-sequence text: {@code outcome} is "Text sent", "Simulated text" or why it was not sent. */
-    public record SendOutcome(boolean sent, String outcome) {}
+    public record SendOutcome(boolean sent, String outcome, Integer quotaRemaining, SmsProvider.Problem problem) {
+        /** Not even tried, and nobody else can be texted right now either. */
+        static SendOutcome refused(String why) {
+            return new SendOutcome(false, why, null, SmsProvider.Problem.SERVICE);
+        }
+
+        /** True when a list of texts should end here: no credits left, or nothing can be sent. */
+        boolean stop() {
+            return new SmsProvider.Result(sent, outcome, quotaRemaining, problem).stop();
+        }
+    }
 
     /** Sends one reminder-sequence text, within the daily SMS allowance. */
     public synchronized SendOutcome sendSequenceText(Member member, String body) {
-        if (body == null || body.isBlank()) return new SendOutcome(false, "Not sent: the message is empty");
+        if (body == null || body.isBlank()) return new SendOutcome(false, "Not sent: the message is empty", null, SmsProvider.Problem.MESSAGE);
         synchronized (store) {
-            if (!store.reserveSmsSlot()) return new SendOutcome(false, "Not sent: daily text limit reached");
+            if (!store.reserveSmsSlot()) return SendOutcome.refused("Not sent: daily text limit reached");
         }
         boolean live = isLiveConfigured();
         SmsProvider.Result sent = dispatch(texted(member, PaymentPlans.remindable(member, LocalDate.now())), member.getName(), member.getPhoneNumber(), body);
-        return sent.ok() ? new SendOutcome(true, live ? "Text sent" : "Simulated text") : new SendOutcome(false, "Not sent: " + sent.message());
+        return new SendOutcome(sent.ok(), !sent.ok() ? "Not sent: " + sent.message() : live ? "Text sent" : "Simulated text", sent.quotaRemaining(), sent.problem());
     }
 
     public String formatRentMessage(Resident resident) {
@@ -113,8 +125,9 @@ public class SmsService {
                 .toList();
         int sent = 0;
         int failed = 0;
+        last = null;
         for (Member member : recipients) {
-            if (store.getSmsRemainingToday() <= 0) break;
+            if (store.getSmsRemainingToday() <= 0 || stopped()) break;
             if (sendCustomMessageToMember(member, message)) sent++;
             else failed++;
         }
@@ -166,7 +179,9 @@ public class SmsService {
 
     public synchronized int sendRentRemindersToAllWithBalance() {
         int count = 0;
+        last = null;
         for (Resident resident : store.getResidents()) {
+            if (stopped()) break;
             if (Money.positive(resident.getBalanceDue()) && !resident.isMuteReminders() && sendRentReminder(resident)) count++;
         }
         return count;
@@ -174,7 +189,9 @@ public class SmsService {
 
     public synchronized int broadcastToResidents(String message) {
         int count = 0;
+        last = null;
         for (Resident resident : store.getResidents()) {
+            if (stopped()) break;
             if (!resident.isMuteReminders() && sendToResident(resident, message)) count++;
         }
         return count;
@@ -200,10 +217,10 @@ public class SmsService {
 
     private SendOutcome sendQueued(Texted markTexted, String name, String phone, String body) {
         synchronized (store) {
-            if (!store.reserveSmsSlot()) return new SendOutcome(false, "The daily text limit is reached. Open the rest in Messages.");
+            if (!store.reserveSmsSlot()) return SendOutcome.refused("The daily text limit is reached. Open the rest in Messages.");
         }
         SmsProvider.Result sent = dispatch(markTexted, name, phone, body);
-        return new SendOutcome(sent.ok(), sent.message());
+        return new SendOutcome(sent.ok(), sent.message(), sent.quotaRemaining(), sent.problem());
     }
 
     /** Notes when someone was texted: the display text, and the time ({@code at}), which is null for a simulated text. */
@@ -230,19 +247,36 @@ public class SmsService {
         String now = LocalDateTime.now().format(DISPLAY_FMT);
         if (!isLiveConfigured()) {
             log.info("Simulated text written to the log.");
+            last = null;
             synchronized (store) {
                 markTexted.at(now, null);
                 store.addSmsLog(new SmsLog(now, name, phoneNumber, body, "SIMULATED"));
             }
-            return new SmsProvider.Result(true, "Simulated text");
+            return new SmsProvider.Result(true, "Simulated text", null, SmsProvider.Problem.NONE);
         }
         SmsProvider.Result sent = provider.sendSms(phoneNumber, body);
+        last = sent;
         synchronized (store) {
             if (sent.ok()) markTexted.at(now, LocalDateTime.now().withNano(0).toString());
             store.addSmsLog(sent.ok() ? new SmsLog(now, name, phoneNumber, body, provider.name().toUpperCase(java.util.Locale.ROOT) + " LIVE")
                     : new SmsLog(now, name, phoneNumber, "ERROR: " + sent.message(), "FAILED"));
         }
         return sent;
+    }
+
+    private boolean stopped() {
+        return last != null && last.stop();
+    }
+
+    /** The end of a "sent N texts" message: why it stopped early or how many credits are left. Empty after a dry run. */
+    public synchronized String lastSendNote() {
+        return last == null ? "" : note(last.ok(), last.message(), last.quotaRemaining(), last.stop());
+    }
+
+    static String note(boolean ok, String message, Integer quotaRemaining, boolean stop) {
+        if (!ok && stop) return " It stopped early: " + message.replaceFirst("^Not sent: ", "");
+        if (stop) return " That used the last Textbelt credit, so any texts after it were not sent.";
+        return quotaRemaining == null ? "" : " " + TextbeltSmsProvider.credits(quotaRemaining) + ".";
     }
 
     /** True when an SMS provider is on. The text queue works either way. */
@@ -309,7 +343,9 @@ public class SmsService {
 
     public synchronized int sendReminderPreview() {
         int sent = 0;
+        last = null;
         for (ReminderCandidate candidate : reminderPreview()) {
+            if (stopped()) break;
             if (sendReminderToMember(candidate.member(), candidate)) sent++;
         }
         return sent;
