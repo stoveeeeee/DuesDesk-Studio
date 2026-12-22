@@ -31,26 +31,25 @@
         .metric-value { color:var(--text-primary);font-size:1.45rem;font-weight:700;letter-spacing:-.03em;line-height:1.1; }
         .metric-description { color:var(--text-muted);font-size:.82rem;line-height:1.5; }
         .metric-status { font-size:.68rem;letter-spacing:.04em;text-transform:uppercase;font-weight:700; }
-        .advice-stat { background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-sub);padding:.85rem;height:100%; }
-        .advice-stat-label { color:var(--text-muted);font-size:.75rem;font-weight:600; }
-        .advice-stat-value { color:var(--text-primary);font-size:1.15rem;font-weight:700;font-variant-numeric:tabular-nums; }
-        #calculatorResult .small { font-size:.98rem;line-height:1.65; }
-        #calculatorResult li { margin-bottom:.45rem; }
-        #calculatorResult li:last-child { margin-bottom:0; }
-        #calculatorResult .advice-stat-label { font-size:.9rem;font-weight:600;line-height:1.45; }
-        #calculatorResult .advice-stat-value { font-size:1.25rem; }
-        .calculator-result.is-fullscreen {
-            box-sizing:border-box;position:fixed;top:calc(var(--desktop-header-h, 0px) + .75rem);
-            right:.75rem;bottom:.75rem;left:.75rem;z-index:1100;overflow-y:auto;
-            overscroll-behavior:contain;margin:0!important;padding:clamp(1rem,3vw,2rem);
-            background:var(--bg-surface);box-shadow:var(--shadow-modal);border-radius:20px;
-        }
+        /* The advisor: the figures are DuesDesk's, the words are the advisor's */
+        .advisor-turn { border-top:1px solid var(--border-subtle);padding-top:1rem;margin-top:1rem; }
+        .advisor-asked { color:var(--text-muted);font-size:.86rem;font-weight:600;margin:0 0 .5rem;overflow-wrap:anywhere; }
+        .advisor-reply { color:var(--text-primary);font-size:1rem;line-height:1.6;max-width:68ch;overflow-wrap:anywhere; }
+        .advisor-reply p { margin:0 0 .7rem; }
+        .advisor-reply p:last-child { margin-bottom:0; }
+        .advisor-stats { display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.6rem;margin:0 0 .9rem; }
+        .advisor-stat { background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-sub);padding:.7rem .85rem; }
+        .advisor-stat dt { color:var(--text-muted);font-size:.75rem;font-weight:600; }
+        .advisor-stat dd { color:var(--text-primary);font-size:1.15rem;font-weight:700;margin:0; }
+        .advisor-source { color:var(--text-muted);font-size:.78rem;margin:.6rem 0 0; }
+        .advisor-next { display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem; }
+        #advisorQuestion { flex:1 1 16rem;width:auto; }
+        .advisor-next .btn { white-space:normal;text-align:left; }
+        .advisor-thinking { color:var(--text-muted);font-size:.9rem;margin:0; }
+        .advisor-sees summary { color:var(--text-muted);font-size:.8rem;font-weight:600;cursor:pointer; }
+        .advisor-sees pre { background:var(--bg-subtle);border:1px solid var(--border-subtle);color:var(--text-primary);font-size:.76rem;line-height:1.5;max-height:320px;overflow:auto;padding:.8rem;margin:.5rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere; }
         .metric-chart-wrap { position:relative; }
         .chart-tools { display:flex; justify-content:space-between; align-items:center; gap:.75rem; flex-wrap:wrap; margin-bottom:.75rem; }
-        .calculator-result.is-fullscreen .metric-description { font-size:1rem;line-height:1.7; }
-        .calculator-result.is-fullscreen .small { font-size:1.05rem;line-height:1.75; }
-        .calculator-result.is-fullscreen .advice-stat-label { font-size:1rem; }
-        .calculator-result.is-fullscreen .advice-stat-value { font-size:1.4rem; }
         #metricHistoryModal .modal-content { max-height: calc(100vh - 2rem); }
         #metricHistoryModal .modal-body { overflow-y: auto; }
         @media (max-width:575px) {
@@ -142,114 +141,69 @@
             </div>
         </div>
     </section>
-    <section class="mb-4" id="spendCalculator">
-        <div class="metric-card">
-            <h3 class="h5 fw-bold mb-1"><i class="bi bi-calculator me-2 text-primary"></i>Should we spend it?</h3>
-            <p class="metric-description mb-3">Tell us what the purchase is for and how soon it is needed. The calculator checks the description against your cash, scheduled bills, IHQ balance, and dues trends, then gives a recommendation and a practical next-step plan.</p>
-            <form th:action="@{/numbers}" method="get" class="row g-2 align-items-end mb-0">
-                <div class="col-12 col-sm-6 col-md-4">
-                    <label class="form-label small fw-semibold" for="expenseInput">Expense amount ($)</label>
-                    <input id="expenseInput" type="number" min="0.01" step="0.01" name="expense" class="form-control"
-                           th:value="${expenseInput != null ? expenseInput : expense}" placeholder="e.g. 500" required>
+    <section class="mb-4" id="spendCalculator" aria-labelledby="advisorTitle">
+        <div class="metric-card is-static">
+            <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-1">
+                <h3 class="h5 fw-bold mb-0" id="advisorTitle"><i class="bi bi-chat-square-text me-2 text-primary" aria-hidden="true"></i>Should we spend it?</h3>
+                <span class="badge-status" th:if="${advisor != null}" th:classappend="${advisor.connection().ready()} ? ' badge-paid' : ' badge-neutral'"
+                      th:text="${advisor.connection().ready()} ? 'AI advisor on' : 'Built-in answers'"></span>
+            </div>
+            <p class="metric-description mb-3">Say what you want to buy, get a straight answer, then keep asking. DuesDesk does the math from the balances above.</p>
+            <form id="advisorCheck" th:action="@{/numbers}" method="get" class="row g-2 align-items-end mb-0" novalidate
+                  th:attr="data-run=${expense != null and expenseError == null}">
+                <div class="col-12 col-sm-4 col-lg-2">
+                    <label class="form-label small fw-semibold" for="expenseInput">Amount ($)</label>
+                    <input id="expenseInput" type="number" min="0.01" step="0.01" name="expense" class="form-control tabular-nums"
+                           th:value="${expenseInput != null ? expenseInput : expense}" placeholder="e.g. 850" required>
                 </div>
-                <div class="col-12 col-sm-6 col-md-8">
-                    <label class="form-label small fw-semibold" for="expensePurpose">What is this purchase for?</label>
+                <div class="col-12 col-sm-8 col-lg-4">
+                    <label class="form-label small fw-semibold" for="expensePurpose">What is it for?</label>
                     <input id="expensePurpose" type="text" name="purpose" class="form-control" maxlength="160"
-                           th:value="${expensePurpose}" placeholder="Describe the item, service, or problem" required>
+                           th:value="${expensePurpose}" placeholder="e.g. rush shirts" required>
                 </div>
-                <div class="col-12 form-text">Be specific (for example, “repair a leaking chapter-house pipe”). The calculator uses common terms to categorize the purpose.</div>
-                <div class="col-12 col-sm-8 col-md-6">
-                    <label class="form-label small fw-semibold" for="expenseUrgency">How urgent is it?</label>
-                    <select id="expenseUrgency" name="urgency" class="form-select" required>
-                        <option value="routine" th:selected="${expenseUrgency == 'routine'}">Routine — can wait</option>
-                        <option value="soon" th:selected="${expenseUrgency == 'soon'}">Needed soon</option>
-                        <option value="urgent" th:selected="${expenseUrgency == 'urgent'}">Urgent — deadline or essential operations</option>
-                        <option value="emergency" th:selected="${expenseUrgency == 'emergency'}">Emergency — safety or critical operations</option>
+                <div class="col-6 col-lg-2" th:unless="${#lists.isEmpty(budgets)}">
+                    <label class="form-label small fw-semibold" for="expenseBudget">Whose budget?</label>
+                    <select id="expenseBudget" name="budget" class="form-select">
+                        <option value="">No budget</option>
+                        <option th:each="budget : ${budgets}" th:value="${budget.id}" th:text="${budget.chairName}"></option>
                     </select>
                 </div>
-                <div class="col-auto">
-                    <button type="submit" class="btn btn-fintech-primary"><i class="bi bi-calculator" aria-hidden="true"></i><span>Check expense</span></button>
+                <div class="col-6 col-lg-2">
+                    <label class="form-label small fw-semibold" for="expenseUrgency">How soon?</label>
+                    <select id="expenseUrgency" name="urgency" class="form-select" required>
+                        <option value="routine" th:selected="${expenseUrgency == 'routine'}">Can wait</option>
+                        <option value="soon" th:selected="${expenseUrgency == 'soon'}">Needed soon</option>
+                        <option value="urgent" th:selected="${expenseUrgency == 'urgent'}">Urgent</option>
+                        <option value="emergency" th:selected="${expenseUrgency == 'emergency'}">Emergency</option>
+                    </select>
+                </div>
+                <div class="col-12 col-lg-auto">
+                    <button type="submit" class="btn btn-fintech-primary" id="advisorCheckButton">Ask the advisor</button>
                 </div>
             </form>
-            <div th:if="${expenseError}" class="alert alert-warning mt-3 mb-0 small" th:text="${expenseError}"></div>
-            <div th:if="${advice}" id="calculatorResult" class="calculator-result mt-3 p-3 rounded-3 border"
-                 th:classappend="${advice.approve()} ? 'border-success-subtle bg-success-subtle' : 'border-danger-subtle bg-danger-subtle'" role="status">
-                <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
-                    <div class="d-flex align-items-start gap-3">
-                        <i class="bi fs-3" th:classappend="${advice.approve()} ? 'bi-check-circle-fill text-success' : 'bi-exclamation-triangle-fill text-danger'" aria-hidden="true"></i>
-                        <div>
-                            <div class="small text-uppercase fw-bold text-secondary mb-1">Recommendation</div>
-                            <h4 class="h5 fw-bold mb-1" th:text="${advice.recommendation()}"></h4>
-                            <p class="small text-secondary mb-0">
-                                <span th:text="${advice.purposeCategory()}"></span>
-                                <span aria-hidden="true"> · </span>
-                                <span th:text="${advice.urgency() == 'emergency' ? 'Emergency' : advice.urgency() == 'urgent' ? 'Urgent' : advice.urgency() == 'soon' ? 'Needed soon' : 'Routine'}"></span>
-                            </p>
-                        </div>
-                    </div>
-                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
-                            data-fullscreen-target="calculatorResult" data-fullscreen-portal="true"
-                            data-fullscreen-open-label="View calculator result full screen"
-                            data-fullscreen-close-label="Exit calculator result full screen"
-                            aria-label="View calculator result full screen">
-                        <i class="bi bi-arrows-fullscreen me-1" aria-hidden="true"></i><span>Full screen</span>
-                    </button>
-                </div>
-                <div class="row g-2 mb-3">
-                    <div class="col-12 col-sm-4">
-                        <div class="advice-stat">
-                            <div class="advice-stat-label">Purchase amount</div>
-                            <div class="advice-stat-value" th:text="'$' + ${#numbers.formatDecimal(advice.expense(), 1, 'COMMA', 2, 'POINT')}"></div>
-                        </div>
-                    </div>
-                    <div class="col-12 col-sm-4" th:if="${advice.balanceAware()}">
-                        <div class="advice-stat">
-                            <div class="advice-stat-label">Spendable cash after purchase</div>
-                            <div class="advice-stat-value" th:classappend="${advice.projectedCash() < 0} ? 'text-danger'"
-                                 th:text="(${advice.projectedCash() < 0} ? '-$' : '$') + ${#numbers.formatDecimal(advice.projectedCash() < 0 ? -advice.projectedCash() : advice.projectedCash(), 1, 'COMMA', 2, 'POINT')}"></div>
-                        </div>
-                    </div>
-                    <div class="col-12 col-sm-4" th:if="${advice.recoveryAmount() > 0}">
-                        <div class="advice-stat">
-                            <div class="advice-stat-label">Minimum confirmed funding gap</div>
-                            <div class="advice-stat-value text-danger"
-                                 th:text="'$' + ${#numbers.formatDecimal(advice.recoveryAmount(), 1, 'COMMA', 2, 'POINT')}"></div>
-                        </div>
-                    </div>
-                </div>
-                <div class="mb-3">
-                    <h5 class="h6 fw-bold">Why this is the recommendation</h5>
-                    <ul class="small mb-0 ps-3">
-                        <li th:each="reason : ${advice.reasons()}" th:text="${reason}"></li>
-                    </ul>
-                </div>
-                <div th:if="${advice.balanceAware() and advice.recoveryAmount() > 0}" class="mt-3">
-                    <h5 class="h6 fw-bold">Recommended plan to restore positive operating cash</h5>
-                    <ol class="small mb-3 ps-3">
-                        <li th:each="action : ${advice.recoveryActions()}" th:text="${action}"></li>
-                    </ol>
-                    <h5 class="h6 fw-bold">If you decide to proceed anyway</h5>
-                    <p class="small text-secondary">This does not make an unaffordable purchase financially safe. First get the required approval and identify how the gap will be covered.</p>
-                    <ol class="small mb-0 ps-3">
-                        <li th:each="action : ${advice.proceedActions()}" th:text="${action}"></li>
-                    </ol>
-                </div>
-                <div th:if="${advice.balanceAware() and advice.recoveryAmount() == 0}" class="mt-3">
-                    <h5 class="h6 fw-bold" th:text="${advice.approve()} ? 'Before committing' : 'If you still want to pursue this purchase'"></h5>
-                    <p th:if="${!advice.approve()}" class="small text-secondary">
-                        These checks do not override the recommendation above. Resolve the stated concerns and get chapter approval before committing.
-                    </p>
-                    <ol class="small mb-0 ps-3">
-                        <li th:each="action : ${advice.proceedActions()}" th:text="${action}"></li>
-                    </ol>
-                </div>
-                <p class="small text-muted border-top pt-2 mt-3 mb-0">
-                    This is a rules-based budgeting aid, not individualized professional financial advice or chapter authorization.
-                    It cannot verify the quote, urgency, or description. Confirm those details and the current reconciled transactions with your treasurer.
-                    <span th:if="${financialSnapshot.pendingTransactions > 0}"
-                          th:text="' ' + ${financialSnapshot.pendingTransactions} + (${financialSnapshot.pendingTransactions == 1} ? ' transaction still needs reconciliation.' : ' transactions still need reconciliation.')"></span>
-                </p>
+            <div class="alert alert-warning mt-3 mb-0 small" id="advisorError" role="alert" th:hidden="${expenseError == null}" th:text="${expenseError}"></div>
+            <div id="advisorThread" aria-live="polite"></div>
+            <div id="advisorMore" hidden>
+                <div class="advisor-next" id="advisorNext"></div>
+                <form id="advisorAsk" class="d-flex flex-wrap gap-2 mt-3 mb-0" autocomplete="off">
+                    <label class="visually-hidden" for="advisorQuestion">Ask a follow-up question</label>
+                    <input id="advisorQuestion" type="text" class="form-control" maxlength="500" placeholder="Ask a follow-up, like “what about $600?”">
+                    <button type="submit" class="btn btn-fintech-primary">Ask</button>
+                    <button type="button" class="btn btn-fintech-outline text-nowrap" id="advisorClear">Start over</button>
+                </form>
+                <details class="advisor-sees mt-3">
+                    <summary id="advisorSeesTitle">What the advisor sees</summary>
+                    <pre id="advisorSees" class="tabular-nums" tabindex="0"></pre>
+                </details>
             </div>
+            <p class="small text-muted border-top pt-2 mt-3 mb-0">
+                <span th:if="${advisor != null and advisor.connection().ready()}"
+                      th:text="|Your question and these totals go to ${advisor.host()}. Member names, phone numbers and transaction notes don't. |"></span>
+                <span th:if="${advisor != null and !advisor.connection().ready()}">Nothing leaves this computer. For a real back-and-forth, <a href="/settings#advisor">connect an AI</a>.</span>
+                This is a budgeting aid. Your chapter still decides.
+                <span th:if="${financialSnapshot.pendingTransactions > 0}"
+                      th:text="${financialSnapshot.pendingTransactions} + (${financialSnapshot.pendingTransactions == 1} ? ' transaction still needs reconciliation.' : ' transactions still need reconciliation.')"></span>
+            </p>
         </div>
     </section>
     <!-- Detailed metrics: the ones with real data lead; the ones the ledger can't measure yet are folded away per group -->
@@ -335,6 +289,108 @@
     </div>
 </div>
 <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+<script th:inline="none">
+/* The advisor's conversation. Every answer comes from the server; this only draws it. */
+(function () {
+    var by = function (id) { return document.getElementById(id); };
+    var check = by('advisorCheck'), ask = by('advisorAsk'), question = by('advisorQuestion'), thread = by('advisorThread'),
+        more = by('advisorMore'), next = by('advisorNext'), error = by('advisorError'), busy = false;
+    var money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+    var VERDICTS = { 'fits': ['Fits', 'badge-paid'], 'tight': ['Tight', 'badge-warning'], 'does not fit': ['Doesn\'t fit', 'badge-delinquent'] };
+
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function fail(message) { error.textContent = message || ''; error.hidden = !message; }
+
+    function draw(answer, first) {
+        var turn = el('div', 'advisor-turn');
+        turn.append(el('p', 'advisor-asked tabular-nums', answer.asked));
+        if (first && answer.purchase) {
+            var buy = answer.purchase, verdict = VERDICTS[buy.verdict];
+            turn.append(el('span', 'badge-status mb-2 ' + verdict[1], verdict[0]));
+            var stats = el('dl', 'advisor-stats');
+            [['Purchase', buy.amount], ['Cash on hand after', buy.postPurchaseBalance], ['Left after bills and IHQ', buy.availableAfterPurchase]].forEach(function (item) {
+                var box = el('div', 'advisor-stat');
+                box.append(el('dt', '', item[0]), el('dd', 'tabular-nums' + (item[1] < 0 ? ' text-danger' : ''), money.format(item[1])));
+                stats.append(box);
+            });
+            turn.append(stats);
+        }
+        var reply = el('div', 'advisor-reply tabular-nums');
+        answer.reply.split(/\n\s*\n/).forEach(function (part) { reply.append(el('p', '', part)); });
+        turn.append(reply);
+        if (answer.note) turn.append(el('p', 'advisor-source', answer.note));
+        thread.append(turn);
+        next.replaceChildren();
+        answer.followUps.forEach(function (text) {
+            var button = el('button', 'btn btn-fintech-outline btn-sm', text);
+            button.type = 'button';
+            button.addEventListener('click', function () { send('/advisor/ask', { message: text }, text); });
+            next.append(button);
+        });
+        by('advisorSees').textContent = JSON.stringify(answer.snapshot, null, 2);
+        more.hidden = false;
+        return turn;
+    }
+
+    function wait(on) {
+        busy = on;
+        document.querySelectorAll('#spendCalculator button').forEach(function (button) { button.disabled = on; });
+    }
+
+    async function send(url, body, asked) {
+        if (busy) return;
+        wait(true);
+        fail('');
+        var starting = url === '/advisor/check';
+        var thinking = el('div', 'advisor-turn');
+        if (asked) thinking.append(el('p', 'advisor-asked tabular-nums', asked));
+        thinking.append(el('p', 'advisor-thinking', 'Checking the numbers…'));
+        thread.append(thinking);
+        try {
+            var response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            var answer = await response.json().catch(function () { return null; });
+            thinking.remove();
+            if (!answer || !answer.ok) { fail(answer && answer.reply || 'That didn\'t work. Wait a minute and try again.'); return; }
+            if (starting) thread.replaceChildren();
+            else question.value = '';
+            draw(answer, starting).scrollIntoView({ block: 'nearest' });
+        } catch (problem) {
+            thinking.remove();
+            fail('DuesDesk isn\'t answering. Close it and open it again.');
+        } finally {
+            wait(false);
+            if (!starting) question.focus({ preventScroll: true });
+        }
+    }
+
+    function runCheck() {
+        var budget = by('expenseBudget');
+        send('/advisor/check', { amount: by('expenseInput').value, purpose: by('expensePurpose').value, urgency: by('expenseUrgency').value, budgetId: budget ? budget.value : '' });
+    }
+    check.addEventListener('submit', function (event) { event.preventDefault(); runCheck(); });
+    ask.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var text = question.value.trim();
+        if (text) send('/advisor/ask', { message: text }, text);
+    });
+    by('advisorClear').addEventListener('click', async function () {
+        await fetch('/advisor/clear', { method: 'POST' }).catch(function () {});
+        thread.replaceChildren();
+        more.hidden = true;
+        fail('');
+        by('expenseInput').focus();
+    });
+    if (check.dataset.run === 'true') runCheck();
+    else fetch('/advisor/conversation').then(function (response) { return response.json(); }).then(function (answers) {
+        if (!busy) answers.forEach(function (answer) { draw(answer, answer.asked.indexOf('Should we spend') === 0 && !thread.children.length); });
+    }).catch(function () { /* An empty conversation is fine. */ });
+})();
+</script>
 <script>
     (function () {
         const modalElement = document.getElementById('metricHistoryModal');

@@ -207,7 +207,7 @@ class AuditFixesTest {
             assertEquals("Jo: 250.50 of 1234.00",
                     sms.formatMessage(new Member("m", "Jo", "555", 1234, 250.5, 0, "Delinquent", "Never", false)));
             assertEquals("Ana owes 12.30", sms.formatRentMessage(new Resident("r", "Ana", "555", "1A", 500, 12.3, 0)));
-            assertTrue(SpendingAdvisor.evaluate(100, 1234.5, 95, 0, 0).reasons().getFirst().contains("$1,234.50"));
+            assertEquals("$1,234.50", FinancialSnapshotService.money(1234.5));
         } finally {
             Locale.setDefault(previous);
         }

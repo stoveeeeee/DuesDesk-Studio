@@ -77,31 +77,14 @@ class FinancialOverviewTemplateTest {
         assertTrue(html.contains("input.type = 'text'"));
         assertTrue(html.contains("document.addEventListener('DOMContentLoaded', enableCommaNumberInputs)"));
         assertTrue(html.contains("Enter a number; use commas only as thousands separators"));
-        assertTrue(html.contains("What is this purchase for?"));
+        assertTrue(html.contains("What is it for?"));
         assertTrue(html.contains("Emergency plumbing repair"));
-        assertTrue(html.contains("How urgent is it?"));
-        assertTrue(html.contains("Emergency — safety or critical operations"));
-        assertTrue(html.contains("Recommendation"));
-        assertTrue(html.contains("data-fullscreen-target=\"calculatorResult\""));
-        assertTrue(html.contains("data-fullscreen-portal=\"true\""));
-        assertTrue(html.contains("View calculator result full screen"));
-        assertTrue(html.contains("Full screen"));
-        assertTrue(html.contains("#calculatorResult .small { font-size:.98rem;line-height:1.65; }"));
-        assertTrue(html.contains(".calculator-result.is-fullscreen"));
-        assertTrue(html.contains("left:.75rem;z-index:1100;overflow-y:auto;"));
+        assertTrue(html.contains("Ask the advisor"));
+        assertTrue(html.contains("data-run=\"true\""), "a link with a purchase in it still gets its answer");
         assertTrue(html.contains(".ledger-fullscreen.is-fullscreen .table-responsive { flex: 0 1 auto; min-height: 0; max-height: 100%; }"));
         assertTrue(html.contains(".table-responsive > .table { margin-bottom: 0; }"));
         assertTrue(html.contains("target.parentElement.insertBefore(portalPlaceholder, target)"));
-        assertTrue(html.contains("document.body.appendChild(target)"));
         assertTrue(html.contains("portalPlaceholder.parentNode.insertBefore(target, portalPlaceholder)"));
-        assertTrue(html.contains("Exit calculator result full screen"));
-        assertTrue(html.contains("Do not approve the full purchase as quoted"));
-        assertTrue(html.contains("Safety-critical or emergency repair"));
-        assertTrue(html.contains("Minimum confirmed funding gap"));
-        assertTrue(html.contains("Recommended plan to restore positive operating cash"));
-        assertTrue(html.contains("Secure at least $390.00"));
-        assertTrue(html.contains("If you decide to proceed anyway"));
-        assertTrue(html.contains("This is a rules-based budgeting aid"));
         assertTrue(html.contains("1 transaction needs reconciliation"));
         assertTrue(html.contains("Review Cash Flow"));
         assertTrue(html.indexOf("Cash on hand") < html.indexOf("id=\"spendCalculator\""));
@@ -124,10 +107,10 @@ class FinancialOverviewTemplateTest {
         String view = new DashboardController(store, new SmsService(store))
                 .numbers("1,000", "plumbing repair", "soon", model);
 
-        SpendingAdvisor.Advice advice = (SpendingAdvisor.Advice) model.getAttribute("advice");
         assertEquals("numbers", view);
-        assertEquals(1000, advice.expense(), 0.001);
-        assertEquals("plumbing repair", advice.purpose());
+        assertEquals(1000.0, model.getAttribute("expense"));
+        assertEquals("plumbing repair", model.getAttribute("expensePurpose"));
+        assertEquals(null, model.getAttribute("expenseError"));
     }
 
     @Test
@@ -146,6 +129,5 @@ class FinancialOverviewTemplateTest {
         assertEquals("1,00", model.getAttribute("expenseInput"));
         assertEquals("Enter a valid amount; use commas only as thousands separators (for example, 1,000.00).",
                 model.getAttribute("expenseError"));
-        assertEquals(null, model.getAttribute("advice"));
     }
 }

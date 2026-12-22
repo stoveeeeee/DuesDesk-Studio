@@ -20,7 +20,9 @@ Java is in `DuesDesK-main/src/main/java/com/fraternity/dues`. `Store.java` and `
 | Who is in the text queue, `{firstName}` tokens, logging a text | `TextQueueService`, `TextQueueController` |
 | Reminder texts, dry run, message log, `{{pay_links}}` templates | `SmsService` |
 | Automated SMS (optional): the interface, Textbelt, its settings | `SmsProvider`, `TextbeltSmsProvider`, `SmsSettingsController` |
-| Encrypted keys and passwords, kept out of exports | `SecretFile`, used by `SmsCredentialStore` and `MailCredentialStore` |
+| Financial advisor: figures, conversation and AI client, offline answers, checks | `FinancialSnapshotService`, `AiAdvisorService`, `AdvisorSummary`, `AdvisorGuard` |
+| Taking names out of anything sent to an AI | `NameScrubber` |
+| Encrypted keys and passwords, kept out of exports | `SecretFile`, used by `SmsCredentialStore`, `MailCredentialStore` and `AiCredentialStore` |
 | Matching deposits to members | `PaymentMatcher` |
 | Venmo, Cash App, PayPal and Zelle links | `PaymentLinks` |
 | Activity log wording | `ActivityRecorder`, `ActivityWebConfig` |
@@ -36,6 +38,13 @@ Java is in `DuesDesK-main/src/main/java/com/fraternity/dues`. `Store.java` and `
 7. `paidThisMonth` is calculated from dated payments plus `paidUnlisted` (amounts marked paid with no payment). Don't set it directly.
 8. An import never writes a balance over another. A higher one is added as a charge, a lower one as a payment or credit, and only for accounts ticked in the review.
 9. Compare amounts with the `Money` helpers, not `==` or `>`.
+
+## Financial advisor
+
+- The AI only puts figures into words. If it needs a new number, calculate it in `FinancialSnapshotService` and describe the field in `AiAdvisorService.PROMPT`.
+- Free text in the snapshot must go through `NameScrubber`. Never add a name, an ID, a transaction note or one person's balance.
+- `AdvisorGuard` sorts numbers by field name. A new field that is not an amount of money needs its own case there.
+- `AdvisorSummary` must be able to answer every question it suggests.
 
 ## Saved data
 

@@ -267,7 +267,6 @@ public class DashboardController {
         if (expenseParseError != null) {
             model.addAttribute("expenseInput", expenseInput);
             model.addAttribute("expenseError", expenseParseError);
-            model.asMap().remove("advice");
         }
         return "numbers";
     }
@@ -279,22 +278,17 @@ public class DashboardController {
                 new FinancialOverviewService(store).snapshot(today);
         model.addAttribute("financialSnapshot", financialSnapshot);
         List<Member> members = store.getMembers();
-        double pastDue = members.stream().mapToDouble(Member::getPastDueBalance).sum();
+        model.addAttribute("budgets", store.getChairBudgets());
         model.addAttribute("metricGroups", metricGroups(members));
         model.addAttribute("expensePurpose", purpose);
         model.addAttribute("expenseUrgency", urgency);
         if (expense != null) {
-            double ihqRemaining = Finances.ihqProgress(store).remaining();
             model.addAttribute("expense", expense);
             if (Money.allowed(expense) && expense > 0) {
                 if (purpose.isBlank() || purpose.length() > 160) {
                     model.addAttribute("expenseError", "Describe the purchase in 1 to 160 characters.");
                 } else if (!Set.of("routine", "soon", "urgent", "emergency").contains(urgency)) {
                     model.addAttribute("expenseError", "Choose a valid urgency level.");
-                } else {
-                    model.addAttribute("advice", SpendingAdvisor.evaluate(expense,
-                            SpendingAdvisor.averageMonthlyIncome(store.getMembersIncludingArchived()), Finances.collectionRate(members), pastDue,
-                            ihqRemaining, financialSnapshot.spendableCash(), purpose.trim(), urgency));
                 }
             } else {
                 model.addAttribute("expenseError", "Enter an expense amount greater than zero.");

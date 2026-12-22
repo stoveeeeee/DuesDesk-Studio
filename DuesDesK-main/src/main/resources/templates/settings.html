@@ -65,6 +65,7 @@
                 <a href="#appearance"><i class="bi bi-palette" aria-hidden="true"></i>Appearance</a>
                 <a href="#notifications"><i class="bi bi-bell" aria-hidden="true"></i>Notifications</a>
                 <a href="#messaging"><i class="bi bi-broadcast" aria-hidden="true"></i>Text messaging</a>
+                <a href="#advisor"><i class="bi bi-chat-square-text" aria-hidden="true"></i>Financial advisor</a>
                 <a href="#venmoEmail"><i class="bi bi-envelope-check" aria-hidden="true"></i>Venmo email import</a>
                 <a href="#paymentLinks"><i class="bi bi-link-45deg" aria-hidden="true"></i>Payment links</a>
                 <a href="#treasury"><i class="bi bi-sliders" aria-hidden="true"></i>Treasury policies</a>
@@ -181,6 +182,68 @@
                     <form id="smsTestForm" th:action="@{/settings/sms/test}" method="post"></form>
                     <form id="smsDisconnectForm" th:action="@{/settings/sms/disconnect}" method="post"
                           onsubmit="return confirm('Remove the saved API key and turn off Automated SMS?');"></form>
+                </div>
+            </section>
+
+            <section class="surface-card settings-section" id="advisor" aria-labelledby="advisorTitle" th:if="${advisor != null}">
+                <div class="card-head">
+                    <div>
+                        <h3 class="section-title" id="advisorTitle">Financial advisor (AI)</h3>
+                        <p class="section-subtitle">Optional. <a href="/numbers#spendCalculator">Should we spend it?</a> already answers by itself. Connect an AI and you can ask it anything about the chapter's money.</p>
+                    </div>
+                    <span class="badge-status" th:classappend="${advisor.connection().ready()} ? ' badge-paid' : ' badge-neutral'"
+                          th:text="${advisor.connection().saved()} ? 'On' : (${advisor.connection().fromServer()} ? 'On, set by the server' : 'Not set up')"></span>
+                </div>
+                <div class="card-body-pad">
+                    <form th:action="@{/settings/advisor}" method="post" autocomplete="off" id="advisorForm">
+                        <div class="row g-3 mb-3">
+                            <div class="col-12 col-md-6">
+                                <label class="form-label-fintech" for="advisorService">Service</label>
+                                <select id="advisorService" name="service" class="form-select form-select-sm">
+                                    <option value="gemini" th:selected="${advisor.service() == 'gemini'}">Google Gemini</option>
+                                    <option value="groq" th:selected="${advisor.service() == 'groq'}">Groq</option>
+                                    <option value="other" th:selected="${advisor.service() == 'other'}">Another service or proxy</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-6">
+                                <label class="form-label-fintech" for="advisorModel">Model</label>
+                                <input id="advisorModel" name="model" type="text" class="form-control form-control-sm" maxlength="120" spellcheck="false" th:value="${advisor.connection().model()}">
+                            </div>
+                            <div class="col-12" id="advisorAddress" th:hidden="${advisor.service() != 'other'}">
+                                <label class="form-label-fintech" for="advisorEndpoint">Address</label>
+                                <input id="advisorEndpoint" name="endpoint" type="text" class="form-control form-control-sm" maxlength="300" spellcheck="false" placeholder="https://"
+                                       th:value="${advisor.service() == 'other'} ? ${advisor.connection().endpoint()}" aria-describedby="advisorAddressNote">
+                                <p class="small text-muted mt-1 mb-0" id="advisorAddressNote">It has to use the OpenAI chat format. Leave the key empty if the service doesn't need one.</p>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label-fintech" for="advisorKey">API key</label>
+                                <input id="advisorKey" name="apiKey" type="password" class="form-control form-control-sm" autocomplete="new-password" maxlength="512" aria-describedby="advisorKeyNote"
+                                       th:placeholder="${advisor.hasKey()} ? 'Saved. Enter a new key to replace it.' : 'Paste your key'">
+                                <p class="small text-muted mt-1 mb-0" id="advisorGetKey">Get a key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" data-external-link data-key-for="gemini" th:hidden="${advisor.service() != 'gemini'}">Google AI Studio</a><a href="https://console.groq.com/keys" target="_blank" rel="noopener" data-external-link data-key-for="groq" th:hidden="${advisor.service() != 'groq'}">Groq</a><span data-key-for="other" th:hidden="${advisor.service() != 'other'}">the service</span>.</p>
+                            </div>
+                        </div>
+                        <p class="small text-muted mb-2">It gets your question and chapter totals: cash, bills, the IHQ balance, plan payments due, how much is overdue and by how many people, and chair budgets. Names on your roster, phone numbers and emails are taken out first, and transaction notes are never included. Free plans may let the service learn from what you send, so check its terms.</p>
+                        <p class="small text-muted" id="advisorKeyNote">The key is encrypted on this computer with a key kept in <span th:text="${advisor.storeName()}">the system key store</span>. It is never included in exports or backups.</p>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <button type="submit" class="btn btn-fintech-primary btn-sm">Save</button>
+                            <button type="submit" th:if="${advisor.connection().ready()}" form="advisorTestForm" class="btn btn-fintech-outline btn-sm" data-loading-label="Testing…">Test Connection</button>
+                            <button type="submit" th:if="${advisor.connection().saved()}" form="advisorDisconnectForm" class="btn btn-outline-danger btn-sm">Remove connection</button>
+                        </div>
+                    </form>
+                    <form id="advisorTestForm" th:action="@{/settings/advisor/test}" method="post"></form>
+                    <form id="advisorDisconnectForm" th:action="@{/settings/advisor/disconnect}" method="post"
+                          onsubmit="return confirm('Remove the saved AI connection?');"></form>
+                    <script th:inline="none">
+                        (function () {
+                            var service = document.getElementById('advisorService'), model = document.getElementById('advisorModel');
+                            var models = { gemini: 'gemini-3.1-flash-lite', groq: 'openai/gpt-oss-20b', other: '' };
+                            service.addEventListener('change', function () {
+                                document.getElementById('advisorAddress').hidden = service.value !== 'other';
+                                document.querySelectorAll('[data-key-for]').forEach(function (item) { item.hidden = item.dataset.keyFor !== service.value; });
+                                model.value = models[service.value];
+                            });
+                        })();
+                    </script>
                 </div>
             </section>
 
