@@ -67,8 +67,8 @@
                 <a href="#treasury"><i class="bi bi-sliders" aria-hidden="true"></i>Treasury policies</a>
                 <a href="#smsLog"><i class="bi bi-journal-text" aria-hidden="true"></i>SMS dispatch log</a>
                 <div class="settings-cta">
-                    <div class="label">Live SMS</div>
-                    <div class="value" th:text="${twilioEnabled} ? 'Twilio connection enabled' : (${twilioLiveConfigured} ? 'Configured from environment' : 'Simulation mode')">Simulation mode</div>
+                    <div class="label">Texting</div>
+                    <div class="value" th:text="${twilioEnabled} ? 'Twilio connection enabled' : (${twilioLiveConfigured} ? 'Configured from environment' : 'Text queue: you tap send')">Text queue: you tap send</div>
                     <a href="#messaging" class="btn btn-contrast btn-sm w-100">Manage connection</a>
                 </div>
             </div>
@@ -134,13 +134,13 @@
             <section class="surface-card settings-section" id="messaging" aria-labelledby="twilioTitle">
                 <div class="card-head">
                     <div>
-                        <h3 class="section-title" id="twilioTitle">Text messaging (Twilio)</h3>
-                        <p class="section-subtitle">Connect your Twilio account to send live SMS directly from DuesDesk. Reminder templates and the dispatch schedule are on the <a href="/#smsReminders">Dues page</a>; house announcements and the rent reminder template are on the <a href="/rent#rentCommunications">Rent page</a>.</p>
+                        <h3 class="section-title" id="twilioTitle">Auto-Send API (optional)</h3>
+                        <p class="section-subtitle">Texting works without this. The text queue opens each message in Messages or Phone Link, or as a QR code for your phone, and you tap send. Connect a Twilio account only if you want DuesDesk to send texts for you, including the automatic <a href="/#smsReminders">reminder sequence</a>.</p>
                     </div>
                     <span class="badge-status" th:if="${hasTwilioCredentials}" th:classappend="${twilioEnabled} ? ' badge-paid' : ' badge-neutral'"
-                          th:text="${twilioEnabled} ? 'Saved connection enabled' : 'Saved connection disabled'"></span>
-                    <span class="badge-status" th:unless="${hasTwilioCredentials}" th:classappend="${twilioLiveConfigured} ? ' badge-paid' : ' badge-warning'"
-                          th:text="${twilioLiveConfigured} ? 'Live Twilio is configured from your environment.' : 'No live Twilio connection configured; SMS uses simulation mode.'"></span>
+                          th:text="${twilioEnabled} ? 'Auto-Send is on' : 'Auto-Send is off'"></span>
+                    <span class="badge-status" th:unless="${hasTwilioCredentials}" th:classappend="${twilioLiveConfigured} ? ' badge-paid' : ' badge-neutral'"
+                          th:text="${twilioLiveConfigured} ? 'Auto-Send is configured from your environment' : 'Not set up. You don\'t need it to text.'"></span>
                 </div>
                 <div class="card-body-pad">
                     <form th:action="@{/settings/twilio}" method="post" autocomplete="off">
@@ -164,7 +164,7 @@
                         <div class="form-check form-switch mb-2">
                             <input class="form-check-input" type="checkbox" role="switch" id="twilioEnabled"
                                    name="enabled" value="true" th:checked="${twilioEnabled}">
-                            <label class="form-check-label fw-semibold small" for="twilioEnabled">Enable live SMS using this connection</label>
+                            <label class="form-check-label fw-semibold small" for="twilioEnabled">Let DuesDesk send texts through this connection</label>
                         </div>
                         <p class="small text-muted">Credentials are stored locally outside your exported save, with owner-only file permissions where supported. They are not encrypted; anyone with access to this computer account may be able to read them.</p>
                         <div class="d-flex flex-wrap gap-2">
@@ -479,7 +479,7 @@
                                         <span class="row-meta d-inline fw-normal" th:text="'(' + ${log.phoneNumber} + ')'"></span>
                                     </div>
                                     <span class="badge-status"
-                                          th:classappend="${log.deliveryMode == 'TWILIO LIVE' ? 'badge-paid' : (log.deliveryMode == 'FAILED' ? 'badge-delinquent' : 'badge-plan')}"
+                                          th:classappend="${log.deliveryMode == 'TWILIO LIVE' or log.deliveryMode == 'MESSAGES APP' or log.deliveryMode == 'SENT BY HAND' ? 'badge-paid' : (log.deliveryMode == 'FAILED' ? 'badge-delinquent' : 'badge-plan')}"
                                           th:text="${log.deliveryMode}"></span>
                                 </div>
                                 <div class="small text-secondary mb-1" style="line-height: 1.4;" th:text="${log.message}"></div>

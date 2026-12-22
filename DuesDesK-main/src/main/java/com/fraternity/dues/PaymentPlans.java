@@ -85,7 +85,7 @@ public final class PaymentPlans {
         return member == null || member.getInstallments() == null ? List.of() : member.getInstallments();
     }
 
-    private static LocalDate date(String value) {
+    static LocalDate date(String value) {
         if (value == null || value.isBlank()) return null;
         try {
             return LocalDate.parse(value);
@@ -254,23 +254,111 @@ public final class PaymentPlans {
         return rows;
     }
 
-    /** The month's expected installments keyed by day, in the shape the Calendar's scripts use. */
-    public static Map<String, List<Map<String, Object>>> dueByDay(Collection<Member> members, YearMonth month, LocalDate today) {
-        Map<String, List<Map<String, Object>>> byDay = new LinkedHashMap<>();
-        for (Due due : due(members, today)) {
-            if (!YearMonth.from(due.date()).equals(month)) continue;
+    public static final String PAID = "paid";
+    public static final String OVERDUE = "overdue";
+    public static final String SCHEDULED = "scheduled";
+
+    /**
+     * One payment plan entry on the Calendar. What is still owed on an installment sits on its due date (scheduled or
+     * overdue); what has been paid sits on the day it was paid, so an installment is never expected and collected at once.
+     * {@code counted} is true when the money is a payment on the account dated that day; a discount, or an installment
+     * paid before payment dates were kept, shows on the Calendar but adds nothing to the day's total.
+     */
+    public record Entry(String memberId, String installmentId, String name, String state, LocalDate date, double amount,
+                        String label, int number, int count, String dueText, String paidText, String description,
+                        String texted, boolean counted, String paymentKey) {
+        public boolean isPaid() { return PAID.equals(state); }
+        public String getPosition() { return number > 0 ? "Installment " + number + " of " + count : "Payment plan installment"; }
+
+        Map<String, Object> toMap() {
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("memberId", due.memberId());
-            item.put("name", due.memberName());
-            item.put("amount", due.amount());
-            item.put("description", due.description());
-            item.put("label", due.planLabel());
-            item.put("position", due.number() + " of " + due.count());
-            item.put("overdue", due.overdue());
-            item.put("href", due.href());
-            byDay.computeIfAbsent(due.date().toString(), key -> new ArrayList<>()).add(item);
+            item.put("memberId", memberId);
+            item.put("installmentId", installmentId);
+            item.put("name", name);
+            item.put("state", state);
+            item.put("amount", amount);
+            item.put("label", label);
+            item.put("position", getPosition());
+            item.put("dueText", dueText);
+            item.put("paidText", paidText);
+            item.put("description", description);
+            item.put("texted", texted);
+            item.put("counted", counted);
+            item.put("href", "/members/" + memberId + "/plan");
+            return item;
         }
-        return byDay;
+    }
+
+    /** Every member's plan entries in one month, by day: unpaid ones first, then by name. */
+    public static Map<LocalDate, List<Entry>> calendar(Collection<Member> members, YearMonth month, LocalDate today) {
+        Map<LocalDate, List<Entry>> days = new java.util.TreeMap<>();
+        for (Member member : members) {
+            for (Entry entry : entries(member, today)) {
+                if (YearMonth.from(entry.date()).equals(month)) days.computeIfAbsent(entry.date(), day -> new ArrayList<>()).add(entry);
+            }
+        }
+        days.values().forEach(list -> list.sort(Comparator.comparing(Entry::isPaid).thenComparing(entry -> entry.name() == null ? "" : entry.name())));
+        return days;
+    }
+
+    static List<Entry> entries(Member member, LocalDate today) {
+        List<Entry> result = new ArrayList<>();
+        List<PaymentInstallment> current = current(member);
+        boolean paused = isPaused(member);
+        String label = label(member);
+        java.util.Set<String> used = new java.util.HashSet<>();
+        all(member).forEach(item -> item.getReceipts().forEach(receipt -> used.add(receipt.paymentKey())));
+        for (PaymentInstallment item : all(member).stream().sorted(BY_DATE).toList()) {
+            LocalDate due = date(item.getDueDate());
+            if (due == null) continue;
+            int number = current.indexOf(item) + 1;
+            String planLabel = number > 0 ? label : "Earlier payment plan";
+            String dueText = shortDate(due, today);
+            String description = item.getDescription() == null ? "" : item.getDescription();
+            String texted = TextQueueService.textedLabel(item.getLastRemindedAt(), "");
+            double unexplained = Money.cents(item.getPaidAmount());
+            for (PaymentInstallment.Receipt receipt : item.getReceipts()) {
+                LocalDate day = date(receipt.date());
+                unexplained = Money.cents(unexplained - receipt.amount());
+                boolean discount = receipt.paymentKey() == null;
+                result.add(new Entry(member.getId(), item.getId(), member.getName(), PAID, day == null ? due : day, receipt.amount(),
+                        planLabel, number, current.size(), dueText, (discount ? "Covered by a discount " : "Paid ") + shortDate(day == null ? due : day, today),
+                        description, texted, !discount && day != null, receipt.paymentKey()));
+            }
+            if (Money.positive(unexplained)) {
+                PaymentRecord payment = likelyPayment(member, unexplained, due, used);
+                LocalDate day = payment == null ? due : date(payment.getDate().substring(0, 10));
+                result.add(new Entry(member.getId(), item.getId(), member.getName(), PAID, day, unexplained, planLabel, number, current.size(),
+                        dueText, payment == null ? "Paid (date not recorded)" : "Paid " + shortDate(day, today), description, texted,
+                        payment != null, payment == null ? null : payment.getIdempotencyKey()));
+            }
+            if (!item.isPaid() && !paused) {
+                result.add(new Entry(member.getId(), item.getId(), member.getName(), due.isBefore(today) ? OVERDUE : SCHEDULED, due,
+                        item.getRemainingAmount(), planLabel, number, current.size(), dueText, "", description, texted, false, null));
+            }
+        }
+        return result;
+    }
+
+    /** For installments paid before their payments were noted: the unclaimed payment of that amount closest to the due date. */
+    private static PaymentRecord likelyPayment(Member member, double amount, LocalDate due, java.util.Set<String> used) {
+        PaymentRecord best = null;
+        long distance = 61;
+        for (PaymentRecord payment : member.getPaymentHistory() == null ? List.<PaymentRecord>of() : member.getPaymentHistory()) {
+            if (used.contains(payment.getIdempotencyKey()) || Math.abs(payment.getAmount() - amount) >= 0.005) continue;
+            LocalDate day = payment.getDate() == null || payment.getDate().length() < 10 ? null : date(payment.getDate().substring(0, 10));
+            long days = day == null ? 61 : Math.abs(ChronoUnit.DAYS.between(due, day));
+            if (days < distance) { best = payment; distance = days; }
+        }
+        if (best != null) used.add(best.getIdempotencyKey());
+        return best;
+    }
+
+    /** What a general reminder to this member is about: the overdue installments, or else the next one. */
+    public static List<PaymentInstallment> remindable(Member member, LocalDate today) {
+        List<PaymentInstallment> open = collectible(member);
+        List<PaymentInstallment> late = open.stream().filter(item -> isOverdue(member, item, today)).toList();
+        return !late.isEmpty() ? late : open.stream().limit(1).toList();
     }
 
     public static Projection projection(Collection<Member> members, LocalDate today) {

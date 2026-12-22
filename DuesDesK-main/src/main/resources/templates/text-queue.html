@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<body>
+<!--
+  Text queue: a panel for texting one person or a list from the treasurer's own Messages app, Phone Link or phone.
+  Put <th:block th:replace="~{text-queue :: drawer}"></th:block> after the theme script, then open it with
+    <button data-text-queue data-member-id="..." [data-installment-id="..."]>   or   data-resident-id="..."
+    window.duesDeskTextQueue.open({ memberIds: [...] } | { status } | { residentIds } | { residents: 'balance'|'all' } [+ message])
+  Each text that goes out is saved at once and announced as "duesdesk:texted"; every [data-texted-for="<id>"] and
+  [data-texted-installment="<id>"] on the page shows the new date.
+-->
+<th:block th:fragment="drawer">
+<style>
+    .text-queue { position:fixed; z-index:1080; top:var(--desktop-header-h, 0px); right:0; bottom:0; width:min(26rem, 100vw); display:flex; flex-direction:column; background:var(--bg-surface); border-left:1px solid var(--border-strong); box-shadow:var(--shadow-pop); animation:tq-in .2s var(--ease-snappy); }
+    .text-queue[hidden], .text-queue [hidden] { display:none !important; }
+    @keyframes tq-in { from { transform:translateX(1.5rem); opacity:0; } }
+    @media (prefers-reduced-motion:reduce) { .text-queue { animation:none; } }
+    @media print { .text-queue { display:none !important; } }
+    .tq-head, .tq-foot { display:flex; align-items:center; gap:.5rem; padding:.85rem 1.1rem; flex:0 0 auto; }
+    .tq-head { border-bottom:1px solid var(--border-subtle); }
+    .tq-head h2 { font-size:1rem; font-weight:700; margin:0; }
+    .tq-foot { border-top:1px solid var(--border-subtle); background:var(--bg-subtle); }
+    .tq-body { flex:1 1 auto; overflow-y:auto; padding:1rem 1.1rem; display:flex; flex-direction:column; gap:.85rem; }
+    .tq-body > * { flex:0 0 auto; }
+    .tq-track { height:3px; background:var(--bg-subtle); flex:0 0 auto; }
+    .tq-track span { display:block; height:100%; width:0; background:var(--btn-primary-bg); transition:width .2s ease; }
+    .tq-name { font-size:1.05rem; font-weight:700; color:var(--text-primary); overflow-wrap:anywhere; }
+    .tq-meta { font-size:12.5px; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+    .tq-body textarea { font-size:13.5px; line-height:1.5; resize:vertical; }
+    .tq-actions { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; }
+    .tq-actions .tq-wide { grid-column:1 / -1; }
+    .tq-actions .btn { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; }
+    .tq-qr { display:grid; justify-items:center; gap:.5rem; }
+    /* A QR code is read as dark on light with a clear edge, in either theme. */
+    .tq-qr-code { background:#FFFFFF; padding:0; width:15rem; max-width:100%; line-height:0; }
+    .tq-qr-code svg { width:100%; height:auto; display:block; }
+    .tq-template summary { cursor:pointer; font-size:12.5px; font-weight:600; color:var(--text-secondary); }
+    .tq-tokens { display:flex; flex-wrap:wrap; gap:.35rem; margin:.5rem 0; }
+    .tq-tokens button { cursor:pointer; font-family:inherit; }
+    .tq-note { font-size:12.5px; color:var(--text-muted); }
+    .tq-note.is-error { color:var(--status-danger-text); font-weight:600; }
+</style>
+<section class="text-queue" id="textQueue" role="dialog" aria-labelledby="tqTitle" hidden>
+    <header class="tq-head">
+        <h2 id="tqTitle">Text queue</h2>
+        <span class="status-pill badge-neutral tabular-nums" id="tqCount"></span>
+        <button type="button" class="btn-close ms-auto" id="tqClose" aria-label="Close the text queue"></button>
+    </header>
+    <div class="tq-track" aria-hidden="true"><span id="tqProgress"></span></div>
+    <div class="tq-body">
+        <p class="tq-note mb-0" id="tqSkipped" hidden></p>
+        <div id="tqPerson">
+            <div class="tq-name" id="tqName"></div>
+            <div class="tq-meta" id="tqMeta"></div>
+            <div class="tq-meta" id="tqTexted"></div>
+        </div>
+        <div id="tqMessageField">
+            <label class="form-label-fintech" for="tqMessage" id="tqMessageLabel">Message</label>
+            <textarea id="tqMessage" class="form-control" rows="6" maxlength="1600"></textarea>
+        </div>
+        <div class="tq-actions" id="tqActions">
+            <a class="btn btn-fintech-primary tq-wide" id="tqOpen" href="#"><i class="bi bi-chat-dots" aria-hidden="true"></i><span id="tqOpenLabel">Open in Messages</span></a>
+            <button type="button" class="btn btn-fintech-outline" id="tqCopy"><i class="bi bi-clipboard" aria-hidden="true"></i><span>Copy Text</span></button>
+            <button type="button" class="btn btn-fintech-outline" id="tqQrToggle" aria-expanded="false" aria-controls="tqQr"><i class="bi bi-qr-code" aria-hidden="true"></i><span>QR Code</span></button>
+            <button type="button" class="btn btn-fintech-outline tq-wide" id="tqAuto" hidden><i class="bi bi-lightning-charge" aria-hidden="true"></i><span>Auto-send with Twilio</span></button>
+            <button type="button" class="btn btn-fintech-outline tq-wide" id="tqAutoAll" hidden><i class="bi bi-lightning-charge" aria-hidden="true"></i><span></span></button>
+        </div>
+        <div class="tq-qr" id="tqQr" hidden>
+            <div class="tq-qr-code" id="tqQrCode" role="img"></div>
+            <span class="tq-note text-center" id="tqQrNote">Point your phone camera at the code, tap the banner, then send.</span>
+        </div>
+        <p class="tq-note mb-0" id="tqStatus" role="status" aria-live="polite"></p>
+        <details class="tq-template" id="tqTemplate">
+            <summary>Change the message for everyone</summary>
+            <div class="tq-tokens" role="group" aria-label="Insert a detail">
+                <button type="button" class="status-pill badge-neutral" data-tq-token="{firstName}">{firstName}</button>
+                <button type="button" class="status-pill badge-neutral" data-tq-token="{amountDue}">{amountDue}</button>
+                <button type="button" class="status-pill badge-neutral" data-tq-token="{nextDueDate}">{nextDueDate}</button>
+                <button type="button" class="status-pill badge-neutral" data-tq-token="{paymentLink}">{paymentLink}</button>
+            </div>
+            <label class="visually-hidden" for="tqTemplateText">Message template</label>
+            <textarea id="tqTemplateText" class="form-control" rows="5" maxlength="1600"></textarea>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+                <button type="button" class="btn btn-fintech-outline btn-sm" id="tqTemplateSave">Save as default</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="tqTemplateReset">Use the original</button>
+            </div>
+        </details>
+    </div>
+    <footer class="tq-foot">
+        <button type="button" class="btn btn-ghost btn-sm" id="tqBack" aria-label="Previous person"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-ghost btn-sm" id="tqSkip">Skip</button>
+        <button type="button" class="btn btn-fintech-primary ms-auto" id="tqNext" title="Ctrl or Command + Enter"></button>
+    </footer>
+</section>
+<script>
+(function () {
+    function $(id) { return document.getElementById(id); }
+    var drawer = $('textQueue'), message = $('tqMessage'), template = $('tqTemplateText'), status = $('tqStatus'), next = $('tqNext');
+    var platform = navigator.platform || navigator.userAgent;
+    var queue = null, at = 0, returnTo = null, busy = false, turn = 0;
+    // One entry per person: text (edited by hand, or null to follow the template) and logged (this text is already saved).
+    var state = [];
+
+    if (/Win/.test(platform)) $('tqOpenLabel').textContent = 'Open in Phone Link';
+
+    function post(url, body) {
+        var form = typeof body === 'string';
+        return fetch(url, { method: 'POST', keepalive: true, body: form ? body : JSON.stringify(body),
+            headers: { 'Accept': 'application/json', 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' }
+        }).then(function (response) {
+            return response.json().then(function (data) { if (data.ok === undefined) data.ok = response.ok; return data; });
+        }).catch(function () { return { ok: false, message: 'DuesDesk did not answer. Check that it is still running, then try again.' }; });
+    }
+
+    /** A line that only offers a link is left out when there is no link to offer. */
+    function fill(text, person) {
+        var lines = text.split('\n');
+        return lines.filter(function (line) {
+            return person.paymentLink || lines.length === 1 || line.indexOf('{paymentLink}') === -1 || /\{(firstName|name|amountDue|nextDueDate)\}/.test(line);
+        }).join('\n').replace(/\{(firstName|name|amountDue|nextDueDate|paymentLink)\}/g, function (all, key) { return person[key] || ''; }).trim();
+    }
+    function textFor(i) {
+        var person = queue.recipients[i];
+        return state[i].text !== null ? state[i].text : person.message !== null ? person.message : fill(template.value, person);
+    }
+    function done() { return state.filter(function (item) { return item.logged; }).length; }
+    function say(text, error) { status.textContent = text || ''; status.classList.toggle('is-error', Boolean(error)); }
+
+    function smsLink(person, text) { return 'sms:' + person.phone + '?&body=' + encodeURIComponent(text); }
+
+    function drawQr() {
+        if ($('tqQr').hidden || !queue || at >= queue.recipients.length) return;
+        var person = queue.recipients[at], box = $('tqQrCode'), mine = ++turn;
+        loadQr().then(function () {
+            if (mine !== turn) return;
+            var code = window.qrcode(0, 'L');
+            try {
+                code.addData('SMSTO:' + person.phone + ':' + message.value);
+                code.make();
+                box.innerHTML = code.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+                box.setAttribute('aria-label', 'QR code that starts a text to ' + person.name);
+                $('tqQrNote').textContent = 'Point your phone camera at the code, tap the banner, then send.';
+            } catch (e) {
+                box.textContent = '';
+                $('tqQrNote').textContent = 'This message is too long for a QR code. Shorten it, or use Copy Text.';
+            }
+        }, function () { $('tqQrNote').textContent = 'The QR code could not be drawn.'; });
+    }
+    var qrScript = null;
+    function loadQr() {
+        if (!qrScript) qrScript = new Promise(function (resolve, reject) {
+            var script = document.createElement('script');
+            script.src = '/vendor/qrcode/qrcode.js';
+            script.onload = function () {
+                window.qrcode.stringToBytes = function (text) {
+                    return unescape(encodeURIComponent(text)).split('').map(function (c) { return c.charCodeAt(0); });
+                };
+                resolve();
+            };
+            script.onerror = function () { qrScript = null; reject(new Error('qr')); };
+            document.head.appendChild(script);
+        });
+        return qrScript;
+    }
+    function showQr(on) {
+        $('tqQr').hidden = !on;
+        $('tqQrToggle').setAttribute('aria-expanded', String(on));
+        try { localStorage.setItem('textQueueQr', on ? '1' : '0'); } catch (e) { /* not remembered */ }
+        drawQr();
+        if (on) $('tqQr').scrollIntoView({ block: 'nearest' });
+    }
+
+    /** Everything that depends on the words in the message box. */
+    function syncLinks() {
+        var person = queue.recipients[at], empty = !message.value.trim();
+        $('tqOpen').href = empty ? '#' : smsLink(person, message.value);
+        [$('tqOpen'), $('tqCopy'), $('tqAuto'), next].forEach(function (button) {
+            button.classList.toggle('disabled', empty);
+            if (button.tagName === 'BUTTON') button.disabled = empty; else button.setAttribute('aria-disabled', String(empty));
+        });
+        drawQr();
+    }
+
+    function render() {
+        var total = queue.recipients.length, finished = at >= total;
+        ['tqPerson', 'tqMessageField', 'tqActions'].forEach(function (id) { $(id).hidden = finished; });
+        $('tqTemplate').hidden = finished || queue.recipients[at].message !== null;
+        $('tqBack').hidden = total < 2;
+        $('tqBack').disabled = at === 0;
+        $('tqSkip').hidden = finished || total < 2;
+        $('tqCount').textContent = finished ? done() + ' of ' + total + ' texted' : (at + 1) + ' of ' + total;
+        $('tqProgress').style.width = (total ? Math.round(Math.min(at, total) / total * 100) : 0) + '%';
+        if (finished) {
+            $('tqQr').hidden = true;
+            next.textContent = 'Close';
+            next.disabled = false;
+            next.classList.remove('disabled');
+            document.dispatchEvent(new CustomEvent('duesdesk:text-queue-finished', { detail: { ids: queue.recipients.map(function (person) { return person.id; }) } }));
+            say(done() === total ? 'All done. Everyone in this queue has been texted.' : done() + ' of ' + total + ' texted. The rest were skipped.');
+            return;
+        }
+        var person = queue.recipients[at];
+        $('tqName').textContent = person.name;
+        $('tqMeta').textContent = [person.phone, person.amountDue !== '$0.00' ? person.amountDue : '', person.reason].filter(Boolean).join(' · ');
+        $('tqTexted').textContent = /^Texted/.test(person.texted || '') ? person.texted : person.texted && person.texted !== 'Never' ? 'Last texted ' + person.texted : 'Not texted yet';
+        message.value = textFor(at);
+        next.textContent = total === 1 ? 'Mark Sent' : at === total - 1 ? 'Mark Sent & Finish' : 'Mark Sent & Next';
+        $('tqAuto').hidden = !queue.autoSend;
+        var left = state.filter(function (item) { return !item.logged; }).length;
+        $('tqAutoAll').hidden = !queue.autoSend || left < 2;
+        $('tqAutoAll').querySelector('span').textContent = 'Auto-send all ' + left;
+        var qr = false;
+        try { qr = localStorage.getItem('textQueueQr') === '1'; } catch (e) { /* starts closed */ }
+        $('tqQr').hidden = !qr;
+        $('tqQrToggle').setAttribute('aria-expanded', String(qr));
+        syncLinks();
+    }
+
+    function go(to) { at = to; say(''); render(); }
+
+    function payload(i, how) {
+        var person = queue.recipients[i];
+        return { kind: person.kind, id: person.id, installmentIds: person.installmentIds, message: i === at ? message.value : textFor(i), how: how };
+    }
+    function logged(i, label) {
+        var person = queue.recipients[i];
+        state[i].logged = true;
+        person.texted = label;
+        document.querySelectorAll('[data-texted-for], [data-texted-installment]').forEach(function (spot) {
+            if (spot.dataset.textedFor === person.id || person.installmentIds.indexOf(spot.dataset.textedInstallment) !== -1) {
+                spot.textContent = label;
+                spot.hidden = false;
+            }
+        });
+        document.dispatchEvent(new CustomEvent('duesdesk:texted', { detail: { id: person.id, installmentIds: person.installmentIds, label: label } }));
+    }
+    /** Saves that the text on screen went out; once per person, however many buttons are used for it. */
+    function log(how) {
+        var i = at, mine = queue;
+        if (state[i].logged) return Promise.resolve(true);
+        return post('/text-queue/log', payload(i, how)).then(function (result) {
+            if (queue !== mine) return false;
+            if (result.ok) logged(i, result.message);
+            else say(result.message || 'The reminder date could not be saved.', true);
+            return result.ok;
+        });
+    }
+
+    $('tqOpen').addEventListener('click', function (event) {
+        if (!message.value.trim()) { event.preventDefault(); return; }
+        if (window.desktopBridge && window.desktopBridge.openExternal) {
+            event.preventDefault();
+            window.desktopBridge.openExternal(this.href);
+        }
+        log('OPENED').then(function (ok) {
+            if (!ok) return;
+            $('tqTexted').textContent = queue.recipients[at].texted;
+            say('Handed to your messaging app. Send it there, then go to the next person.');
+            if (document.activeElement === $('tqOpen')) next.focus();
+        });
+    });
+    $('tqCopy').addEventListener('click', function () {
+        window.duesDeskCopyText(message.value).then(function () { say('Message copied.'); }, function () { say('The message could not be copied.', true); });
+    });
+    $('tqQrToggle').addEventListener('click', function () { showQr($('tqQr').hidden); });
+
+    function advance() {
+        if (at >= queue.recipients.length) { close(); return; }
+        if (busy || !message.value.trim()) return;
+        busy = true;
+        var i = at;
+        log('SENT').then(function (ok) {
+            busy = false;
+            if (ok && queue && at === i) go(i + 1);
+        });
+    }
+    next.addEventListener('click', advance);
+    $('tqSkip').addEventListener('click', function () { go(at + 1); next.focus(); });
+    $('tqBack').addEventListener('click', function () { go(at - 1); });
+
+    // Optional: Twilio sends the text, when it is turned on in Settings.
+    function autoSend(i) {
+        return post('/text-queue/send', payload(i, 'SENT')).then(function (result) {
+            if (result.ok) logged(i, result.message);
+            return result;
+        });
+    }
+    $('tqAuto').addEventListener('click', function () {
+        if (busy) return;
+        busy = true;
+        var i = at, mine = queue;
+        say('Sending…');
+        autoSend(i).then(function (result) {
+            busy = false;
+            if (queue !== mine) return;
+            if (result.ok) go(i + 1); else say(result.message, true);
+        });
+    });
+    $('tqAutoAll').addEventListener('click', function () {
+        if (busy) return;
+        busy = true;
+        var mine = queue, waiting = state.map(function (item, i) { return item.logged ? -1 : i; }).filter(function (i) { return i >= 0; });
+        var button = $('tqAutoAll');
+        button.disabled = true;
+        (function step(n) {
+            if (queue !== mine) { busy = false; button.disabled = false; return; }
+            if (n === waiting.length) { busy = false; button.disabled = false; go(queue.recipients.length); return; }
+            go(waiting[n]);
+            say('Sending ' + (n + 1) + ' of ' + waiting.length + '…');
+            autoSend(waiting[n]).then(function (result) {
+                if (result.ok) { step(n + 1); return; }
+                busy = false;
+                button.disabled = false;
+                if (queue === mine) say(n + ' sent, then it stopped: ' + result.message, true);
+            });
+        })(0);
+    });
+
+    message.addEventListener('input', function () { state[at].text = message.value; state[at].logged = false; syncLinks(); });
+    template.addEventListener('input', function () { if (state[at].text === null) { message.value = textFor(at); syncLinks(); } });
+    document.querySelectorAll('[data-tq-token]').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+            var start = template.selectionStart, end = template.selectionEnd;
+            template.value = template.value.slice(0, start) + chip.dataset.tqToken + template.value.slice(end);
+            template.focus();
+            template.selectionStart = template.selectionEnd = start + chip.dataset.tqToken.length;
+            template.dispatchEvent(new Event('input'));
+        });
+    });
+    $('tqTemplateSave').addEventListener('click', function () {
+        post('/text-queue/template', new URLSearchParams({ template: template.value }).toString()).then(function (result) { say(result.message, !result.ok); });
+    });
+    $('tqTemplateReset').addEventListener('click', function () {
+        template.value = queue.defaultTemplate;
+        template.dispatchEvent(new Event('input'));
+    });
+
+    function close() {
+        if (drawer.hidden) return;
+        drawer.hidden = true;
+        queue = null;
+        if (returnTo && document.contains(returnTo) && returnTo.offsetParent !== null) returnTo.focus({ preventScroll: true });
+        returnTo = null;
+    }
+    function open(request, trigger) {
+        post('/text-queue', request).then(function (result) {
+            if (!result.recipients) { window.duesDeskToast(result.message || 'The text queue could not be opened.'); return; }
+            var skipped = result.skipped.map(function (item) { return item.name + ' (' + item.reason + ')'; });
+            if (!result.recipients.length) {
+                window.duesDeskToast(skipped.length ? 'Nobody to text: ' + skipped.join(', ') + '.' : 'Nobody to text.');
+                return;
+            }
+            queue = result;
+            state = result.recipients.map(function () { return { text: null, logged: false }; });
+            template.value = result.template;
+            $('tqTemplate').open = false;
+            $('tqSkipped').hidden = !skipped.length;
+            $('tqSkipped').textContent = 'Left out: ' + skipped.join(', ') + '.';
+            returnTo = trigger || document.activeElement;
+            busy = false;
+            drawer.hidden = false;
+            go(0);
+            $('tqOpen').focus({ preventScroll: true });
+        });
+    }
+    $('tqClose').addEventListener('click', close);
+    // On window in the capture phase, ahead of the page's own Escape and shortcut keys.
+    window.addEventListener('keydown', function (event) {
+        if (drawer.hidden || (document.activeElement !== document.body && !drawer.contains(document.activeElement))) return;
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+        else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); advance(); }
+    }, true);
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-text-queue]');
+        if (!button) return;
+        var data = button.dataset;
+        open({ memberIds: data.memberId ? [data.memberId] : null, residentIds: data.residentId ? [data.residentId] : null,
+            residents: data.residents || null, installmentId: data.installmentId || null }, button);
+    });
+    window.duesDeskTextQueue = { open: open, close: close };
+})();
+</script>
+</th:block>
+</body>
+</html>

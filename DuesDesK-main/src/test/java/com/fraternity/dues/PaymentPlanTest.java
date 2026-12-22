@@ -99,10 +99,9 @@ class PaymentPlanTest {
         List<PaymentInstallment> after = PaymentPlans.unpaid(member());
         assertEquals(before.stream().map(PaymentInstallment::getId).toList(), after.stream().map(PaymentInstallment::getId).toList());
         assertEquals(List.of(moved.toString(), before.get(1).getDueDate(), before.get(2).getDueDate()), calendarDates());
-        var day = PaymentPlans.dueByDay(store.getMembers(), YearMonth.from(moved), TODAY).get(moved.toString()).getFirst();
-        assertEquals(250.0, day.get("amount"));
-        assertEquals("/members/m1/plan", day.get("href"));
-        assertEquals("1 of 3", day.get("position"));
+        PaymentPlans.Entry day = PaymentPlans.calendar(store.getMembers(), YearMonth.from(moved), TODAY).get(moved).getFirst();
+        assertEquals(250.0, day.amount());
+        assertEquals("Installment 1 of 3", day.getPosition());
     }
 
     @Test

@@ -32,6 +32,7 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/members/[^/]+/plan/pause", "Pause payment plan");
         source("/members/[^/]+/plan/resume", "Resume payment plan");
         source("/members/[^/]+/plan/cancel", "Cancel payment plan");
+        source("/members/[^/]+/installments/[^/]+/paid", "Mark installment paid");
         source("/members/[^/]+/installments", "Payment plan");
         source("/members/[^/]+/installments/[^/]+/remove", "Remove installment");
         source("/members/[^/]+/social-clearance", "Social clearance vouch");
@@ -80,6 +81,8 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/reminders/run", "Run reminder sequence");
         source("/settings/reminders/send", "Send reminders");
         source("/send-text/[^/]+", "Text member");
+        source("/text-queue(/log|/send)?", "Text member");
+        source("/text-queue/template", "Text queue message");
         source("/send-bulk", "Text members");
         source("/send-status-text", "Text members by status");
         source("/settings/appearance", "Appearance");

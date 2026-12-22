@@ -153,6 +153,8 @@ test('a custom recurring plan fills the Calendar and Cash Flow, and edits move i
     await expect(events.first()).toBeHidden();
     await page.locator('label[for="togglePlans"]').click();
     await events.nth(1).click();
+    await expect(page.locator('#planPopPosition')).toHaveText('Installment 2 of 3');
+    await page.locator('#planPop a', { hasText: 'View Member Plan' }).click();
     await expect(page).toHaveURL(new RegExp(planUrl + '$'));
 
     // Editing one installment changes only that one, on the plan and on the Calendar.

@@ -2186,6 +2186,11 @@ public class Store {
      * imports from that payer are suggested for this member.
      */
     public synchronized boolean confirmReconciliation(String flowEntryId, String memberId, boolean rememberAlias) {
+        return confirmReconciliation(flowEntryId, memberId, rememberAlias, null);
+    }
+
+    /** As above, putting the deposit toward {@code installmentId} before the member's other installments. */
+    public synchronized boolean confirmReconciliation(String flowEntryId, String memberId, boolean rememberAlias, String installmentId) {
         ensureNotNull();
         FlowEntry entry = data.flowEntries.stream()
                 .filter(item -> flowEntryId.equals(item.getId())).findFirst().orElse(null);
@@ -2207,9 +2212,7 @@ public class Store {
         double previousPastDue = member.getPastDueBalance();
         double previousPaidMonth = member.getPaidThisMonth();
         String previousStatus = member.getStatus();
-        List<PaymentInstallment> installments = new ArrayList<>(member.getInstallments());
-        List<Double> previousInstallmentPaid = member.getInstallments().stream()
-                .map(PaymentInstallment::getPaidAmount).toList();
+        List<PaymentInstallment> installments = copiesOf(member.getInstallments());
         if (member.getCharges() == null) member.setCharges(new ArrayList<>());
         List<ChargeRecord> charges = new ArrayList<>(member.getCharges());
         List<Double> previousChargePaid = charges.stream().map(ChargeRecord::getPaidAmount).toList();
@@ -2220,15 +2223,20 @@ public class Store {
         String aliasKey = rememberAlias ? normalizeAlias(entry.getCounterparty()) : "";
         String previousAliasMemberId = aliasKey.isBlank() ? null : data.counterpartyAliases.get(aliasKey);
         List<String> previousPayerAliases = new ArrayList<>(member.getRecognizedPayerAliases());
-        PaymentRecord payment = new PaymentRecord(paymentDate.toString(), entry.getAmount(),
+        // The same money may already be on the account, because the installment was marked paid before the deposit was
+        // imported. Then the deposit is tied to that payment instead of being counted a second time.
+        PaymentRecord recorded = markedPayment(member, entry.getAmount(), paymentDate);
+        PaymentRecord payment = recorded != null ? recorded : new PaymentRecord(paymentDate.toString(), entry.getAmount(),
                 "Reconciled " + entry.getSource() + ": " + entry.getDescription(), paymentKey);
-        member.getPaymentHistory().add(payment);
-        applyPaymentBalance(member, payment, paymentDate);
-        allocateInstallmentPayment(member, entry.getAmount());
-        allocateChargePayment(member, entry.getAmount());
+        if (recorded == null) {
+            member.getPaymentHistory().add(payment);
+            applyPaymentBalance(member, payment, paymentDate);
+            allocateInstallmentPayment(member, entry.getAmount(), paymentDate.toString(), paymentKey, installmentId);
+            allocateChargePayment(member, entry.getAmount());
+        }
         entry.setReconciliationStatus("RECONCILED");
         entry.setReconciledMemberId(memberId);
-        entry.setReconciledPaymentKey(paymentKey);
+        entry.setReconciledPaymentKey(payment.getIdempotencyKey());
         addPaymentKey(paymentKey);
         if (!aliasKey.isBlank()) {
             data.counterpartyAliases.put(aliasKey, memberId);
@@ -2238,15 +2246,12 @@ public class Store {
             save();
             return true;
         } catch (IllegalStateException e) {
-            member.getPaymentHistory().remove(payment);
+            if (recorded == null) member.getPaymentHistory().remove(payment);
             member.setTotalOwed(previousOwed);
             member.setPastDueBalance(previousPastDue);
             member.setPaidThisMonth(previousPaidMonth);
             member.setStatus(previousStatus);
             member.setInstallments(installments);
-            for (int i = 0; i < installments.size(); i++) {
-                installments.get(i).setPaidAmount(previousInstallmentPaid.get(i));
-            }
             member.setCharges(charges);
             for (int i = 0; i < charges.size(); i++) {
                 charges.get(i).setPaidAmount(previousChargePaid.get(i));
@@ -2391,7 +2396,7 @@ public class Store {
         List<ChargeRecord> previousCharges = new ArrayList<>(member.getCharges());
         List<Double> previousChargePaid = previousCharges.stream().map(ChargeRecord::getPaidAmount).toList();
         List<Double> previousChargePastDue = previousCharges.stream().map(ChargeRecord::getPastDueAmount).toList();
-        List<Double> previousInstallmentPaid = member.getInstallments().stream().map(PaymentInstallment::getPaidAmount).toList();
+        List<PaymentInstallment> previousInstallments = copiesOf(member.getInstallments());
         List<MemberCredit> previousCredits = new ArrayList<>(member.getCredits());
 
         double applied;
@@ -2403,7 +2408,7 @@ public class Store {
             member.getCredits().add(new MemberCredit(UUID.randomUUID().toString(), today.toString(), label, applied, null));
             member.setTotalOwed(Money.cents(Math.max(0, member.getTotalOwed() - applied)));
             member.setPastDueBalance(Money.cents(Math.max(0, member.getPastDueBalance() - applied)));
-            allocateInstallmentPayment(member, applied);
+            allocateInstallmentPayment(member, applied, today.toString(), null, null);
             allocateChargePayment(member, applied);
         } else {
             LocalDate due = today;
@@ -2434,9 +2439,7 @@ public class Store {
                 previousCharges.get(i).setPaidAmount(previousChargePaid.get(i));
                 previousCharges.get(i).setPastDueAmount(previousChargePastDue.get(i));
             }
-            for (int i = 0; i < previousInstallmentPaid.size(); i++) {
-                member.getInstallments().get(i).setPaidAmount(previousInstallmentPaid.get(i));
-            }
+            member.setInstallments(previousInstallments);
             member.setCredits(previousCredits);
             throw e;
         }
@@ -2595,6 +2598,8 @@ public class Store {
                 }
                 item.setId(existing.getId());
                 item.setPaidAmount(existing.getPaidAmount());
+                item.setReceipts(new ArrayList<>(existing.getReceipts()));
+                item.setLastRemindedAt(existing.getLastRemindedAt());
                 if (item.isPaid()) {
                     return ChangeResult.refused("The installment due " + row.dueDate() + " already has "
                             + String.format(Locale.US, "$%,.2f", existing.getPaidAmount()) + " paid, so its amount must be higher than that.");
@@ -2768,14 +2773,19 @@ public class Store {
         member.setStatus(determineStatus(member.getTotalOwed(), member.getPastDueBalance()));
     }
 
-    private void allocateInstallmentPayment(Member member, double amount) {
+    /**
+     * Puts a payment toward the member's installments: {@code firstId} when given (the one being marked paid), then the
+     * earliest due. Each installment remembers the payment, which is how the Calendar knows the day it was paid.
+     */
+    private void allocateInstallmentPayment(Member member, double amount, String date, String paymentKey, String firstId) {
         if (member.getInstallments() == null) return;
         double remaining = amount;
         for (PaymentInstallment installment : member.getInstallments().stream()
-                .sorted(Comparator.comparing(PaymentInstallment::getDueDate)).toList()) {
+                .sorted(Comparator.comparing((PaymentInstallment item) -> !item.getId().equals(firstId))
+                        .thenComparing(PaymentInstallment::getDueDate)).toList()) {
             double allocated = Math.min(remaining, installment.getRemainingAmount());
             if (allocated > 0) {
-                installment.setPaidAmount(installment.getPaidAmount() + allocated);
+                installment.receive(allocated, date, paymentKey);
                 remaining -= allocated;
             }
             if (remaining <= 0.005) break;
@@ -2877,6 +2887,104 @@ public class Store {
     }
 
     public synchronized boolean recordPayment(String memberId, PaymentRecord payment) {
+        return recordPayment(memberId, payment, null);
+    }
+
+    /** Start of the key on payments recorded by marking an installment paid. */
+    private static final String MARKED_PAID_KEY = "installment:";
+
+    /**
+     * Records the rest of one installment as paid on {@code paidOn}: a payment on the account like any other, put toward
+     * this installment even when an earlier one is still open.
+     */
+    public synchronized ChangeResult markInstallmentPaid(String memberId, String installmentId, LocalDate paidOn, LocalDate today) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        PaymentInstallment installment = member == null ? null : findInstallment(member, installmentId);
+        if (installment == null) return ChangeResult.refused("That installment is no longer on the plan. Reload the page.");
+        if (installment.isPaid()) return ChangeResult.refused("That installment is already paid.");
+        if (paidOn == null || paidOn.isAfter(today)) return ChangeResult.refused("Choose the day the payment came in, today or earlier.");
+        double amount = installment.getRemainingAmount();
+        List<PaymentInstallment> plan = PaymentPlans.current(member);
+        String description = "Payment plan installment " + (plan.indexOf(installment) + 1) + " of " + plan.size();
+        boolean recorded = recordPayment(memberId, new PaymentRecord(paidOn.toString(), amount, description,
+                MARKED_PAID_KEY + installmentId + ":" + UUID.randomUUID()), installmentId);
+        return recorded ? new ChangeResult(true, String.format(Locale.US, "%s's $%,.2f installment is marked paid on %s.",
+                member.getName(), amount, PaymentPlans.shortDate(paidOn, today)))
+                : ChangeResult.refused("The payment could not be recorded.");
+    }
+
+    private static PaymentInstallment findInstallment(Member member, String installmentId) {
+        return member.getInstallments() == null ? null : member.getInstallments().stream()
+                .filter(item -> item.getId().equals(installmentId)).findFirst().orElse(null);
+    }
+
+    /** An imported deposit still waiting to be matched that looks like this installment's payment: same member, same amount. */
+    public synchronized Optional<FlowEntry> waitingDeposit(String memberId, String installmentId) {
+        ensureNotNull();
+        Member member = membersById.get(memberId);
+        PaymentInstallment installment = member == null ? null : findInstallment(member, installmentId);
+        if (installment == null || installment.isPaid()) return Optional.empty();
+        String name = PaymentMatcher.normalize(member.getName());
+        return data.flowEntries.stream()
+                .filter(entry -> "PENDING".equals(entry.getReconciliationStatus())
+                        && Math.abs(entry.getAmount() - installment.getRemainingAmount()) < 0.005)
+                .filter(entry -> name.equals(PaymentMatcher.normalize(entry.getCounterparty())) || member.equals(PaymentMatcher.match(
+                        entry.getCounterparty(), entry.getDescription(), data.members, data.counterpartyAliases).member()))
+                .findFirst();
+    }
+
+    /**
+     * The payment recorded by marking an installment paid that a deposit of this amount and date is the money for: up to
+     * three days after the day it was marked with, or six before, and not already tied to another deposit.
+     */
+    private PaymentRecord markedPayment(Member member, double amount, LocalDate depositDate) {
+        Set<String> tied = data.flowEntries.stream().map(FlowEntry::getReconciledPaymentKey).filter(Objects::nonNull).collect(Collectors.toSet());
+        return member.getPaymentHistory().stream()
+                .filter(item -> item.getIdempotencyKey() != null && item.getIdempotencyKey().startsWith(MARKED_PAID_KEY)
+                        && !tied.contains(item.getIdempotencyKey()) && Math.abs(item.getAmount() - amount) < 0.005 && validDate(item.getDate()))
+                .filter(item -> {
+                    long days = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(item.getDate()), depositDate);
+                    return days >= -6 && days <= 3;
+                }).findFirst().orElse(null);
+    }
+
+    /** True when a reconciled deposit was tied to a payment that was already on the account. */
+    public synchronized boolean tiedToRecordedPayment(String flowEntryId) {
+        return data.flowEntries.stream().anyMatch(entry -> entry.getId().equals(flowEntryId)
+                && entry.getReconciledPaymentKey() != null && entry.getReconciledPaymentKey().startsWith(MARKED_PAID_KEY));
+    }
+
+    private static List<PaymentInstallment> copiesOf(List<PaymentInstallment> installments) {
+        return new ArrayList<>(installments.stream().map(PaymentInstallment::copy).toList());
+    }
+
+    /**
+     * Notes that someone was texted: the time on the member (and the installments the text was about) or resident, and a
+     * line in the dispatch log. {@code at} is null for a simulated text, which is logged but reaches nobody.
+     */
+    public synchronized void logText(Member member, List<PaymentInstallment> about, Resident resident, SmsLog entry, String at) {
+        ensureNotNull();
+        String shown = member != null ? member.getLastTextedDate() : resident.getLastTextedDate();
+        String previous = member != null ? member.getLastRemindedAt() : resident.getLastRemindedAt();
+        List<String> installmentTimes = about.stream().map(PaymentInstallment::getLastRemindedAt).toList();
+        if (member != null) member.setLastTextedDate(entry.getTimestamp()); else resident.setLastTextedDate(entry.getTimestamp());
+        if (at != null) {
+            if (member != null) member.setLastRemindedAt(at); else resident.setLastRemindedAt(at);
+            about.forEach(item -> item.setLastRemindedAt(at));
+        }
+        try {
+            addSmsLog(entry);
+        } catch (IllegalStateException e) {
+            data.smsLogs.remove(entry);
+            if (member != null) { member.setLastTextedDate(shown); member.setLastRemindedAt(previous); }
+            else { resident.setLastTextedDate(shown); resident.setLastRemindedAt(previous); }
+            for (int i = 0; i < about.size(); i++) about.get(i).setLastRemindedAt(installmentTimes.get(i));
+            throw e;
+        }
+    }
+
+    private synchronized boolean recordPayment(String memberId, PaymentRecord payment, String installmentId) {
         ensureNotNull();
         Member member = membersById.get(memberId);
         if (member == null || payment == null || payment.getDate() == null
@@ -2895,9 +3003,7 @@ public class Store {
         double previousPaidThisMonth = member.getPaidThisMonth();
         String previousStatus = member.getStatus();
         if (member.getInstallments() == null) member.setInstallments(new ArrayList<>());
-        List<PaymentInstallment> previousInstallments = new ArrayList<>(member.getInstallments());
-        List<Double> previousInstallmentPaid = member.getInstallments().stream()
-                .map(PaymentInstallment::getPaidAmount).toList();
+        List<PaymentInstallment> previousInstallments = copiesOf(member.getInstallments());
         if (member.getCharges() == null) member.setCharges(new ArrayList<>());
         List<ChargeRecord> previousCharges = new ArrayList<>(member.getCharges());
         List<Double> previousChargePaid = previousCharges.stream().map(ChargeRecord::getPaidAmount).toList();
@@ -2905,7 +3011,7 @@ public class Store {
         member.getPaymentHistory().add(payment);
         addPaymentKey(payment.getIdempotencyKey());
         applyPaymentBalance(member, payment, paymentDate);
-        allocateInstallmentPayment(member, payment.getAmount());
+        allocateInstallmentPayment(member, payment.getAmount(), payment.getDate(), payment.getIdempotencyKey(), installmentId);
         allocateChargePayment(member, payment.getAmount());
         try {
             save();
@@ -2916,9 +3022,6 @@ public class Store {
             member.setPaidThisMonth(previousPaidThisMonth);
             member.setStatus(previousStatus);
             member.setInstallments(previousInstallments);
-            for (int i = 0; i < previousInstallments.size(); i++) {
-                previousInstallments.get(i).setPaidAmount(previousInstallmentPaid.get(i));
-            }
             member.setCharges(previousCharges);
             for (int i = 0; i < previousCharges.size(); i++) {
                 previousCharges.get(i).setPaidAmount(previousChargePaid.get(i));

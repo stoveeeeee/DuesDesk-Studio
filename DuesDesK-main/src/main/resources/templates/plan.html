@@ -49,9 +49,11 @@
                     <span class="status-pill badge-neutral" data-plan-label><i class="bi" th:classappend="${plan.recurring} ? 'bi-arrow-repeat' : 'bi-calendar-check'" aria-hidden="true"></i><span th:text="${plan.label}">Recurring • Monthly</span></span>
                     <span class="badge-status" th:classappend="'badge-' + ${plan.tone}" th:text="${plan.status}">On track</span>
                 </th:block>
+                <span class="small text-muted tabular-nums" th:attr="data-texted-for=${member.id}" th:hidden="${member.lastRemindedAt == null}" th:text="${member.textedLabel}"></span>
             </div>
         </div>
         <div class="page-actions" th:if="${plan.exists()}">
+            <button type="button" class="btn btn-fintech-outline btn-sm" data-text-queue th:attr="data-member-id=${member.id}"><i class="bi bi-chat-dots" aria-hidden="true"></i><span>Text Member</span></button>
             <a class="btn btn-fintech-outline btn-sm desktop-document" data-document-type="agreement" download
                th:attr="data-member-id=${member.id}" th:href="@{/members/{id}/agreement.pdf(id=${member.id})}"
                title="A printable payment plan agreement with the schedule, policies and signature lines">
@@ -167,7 +169,7 @@
         <div class="card-body-pad pt-0">
             <div class="table-responsive">
                 <table class="table table-fintech mb-0" id="planTable">
-                    <thead><tr><th>#</th><th>Due date</th><th>Description</th><th class="text-end">Amount</th><th class="text-end">Left to pay</th><th>Status</th></tr></thead>
+                    <thead><tr><th>#</th><th>Due date</th><th>Description</th><th class="text-end">Amount</th><th class="text-end">Left to pay</th><th>Status</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
                     <tbody>
                     <tr th:each="row, at : ${rows}">
                         <td class="text-muted tabular-nums" th:text="${at.count}"></td>
@@ -175,7 +177,13 @@
                         <td th:text="${row.description}"></td>
                         <td class="text-end tabular-nums" th:text="'$' + ${#numbers.formatDecimal(row.amount, 1, 'COMMA', 2, 'POINT')}"></td>
                         <td class="text-end tabular-nums" th:text="'$' + ${#numbers.formatDecimal(row.remaining, 1, 'COMMA', 2, 'POINT')}"></td>
-                        <td><span class="badge-status" th:classappend="${row.tone}" th:text="${row.status}"></span></td>
+                        <td><span class="badge-status" th:classappend="${row.tone}" th:text="${row.status}"></span>
+                            <span class="d-block small text-muted tabular-nums mt-1" th:if="${row.paidText != ''}" th:text="${row.paidText}"></span>
+                            <span class="d-block small text-muted tabular-nums mt-1" th:attr="data-texted-installment=${row.id}" th:hidden="${row.texted == ''}" th:text="${row.texted}"></span></td>
+                        <td class="text-end text-nowrap"><th:block th:unless="${row.paid}">
+                            <button type="button" class="btn btn-fintech-outline btn-sm" data-mark-paid th:attr="data-amount='$' + ${#numbers.formatDecimal(row.remaining, 1, 'COMMA', 2, 'POINT')},data-member-id=${member.id},data-installment-id=${row.id},aria-label='Mark installment ' + ${at.count} + ' paid'">Mark Paid</button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-text-queue title="Text about this installment" th:attr="data-member-id=${member.id},data-installment-id=${row.id},aria-label='Text ' + ${member.name} + ' about installment ' + ${at.count}"><i class="bi bi-chat-dots" aria-hidden="true"></i></button>
+                        </th:block></td>
                     </tr>
                     </tbody>
                 </table>
@@ -185,6 +193,7 @@
 </main>
 <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 <script th:replace="~{fragments :: themeScript}"></script>
+<th:block th:replace="~{text-queue :: drawer}"></th:block>
 <script>
     document.querySelectorAll('[data-auto-dismiss]').forEach(function (el) {
         setTimeout(function () { el.remove(); }, parseInt(el.dataset.autoDismiss, 10));
@@ -491,6 +500,28 @@
             });
         });
         reset();
+
+        // Mark Paid records the rest of an installment as paid today; the second click confirms, since it is a real payment.
+        // The Calendar's detail card can use another date.
+        document.querySelectorAll('[data-mark-paid]').forEach(function (button) {
+            button.addEventListener('blur', function () { delete button.dataset.sure; button.textContent = 'Mark Paid'; });
+            button.addEventListener('click', function () {
+                if (!button.dataset.sure) { button.dataset.sure = '1'; button.textContent = 'Paid ' + button.dataset.amount + ' today?'; return; }
+                button.disabled = true;
+                fetch('/members/' + encodeURIComponent(button.dataset.memberId) + '/installments/' + encodeURIComponent(button.dataset.installmentId) + '/paid', {
+                    method: 'POST', headers: { 'Accept': 'application/json' }
+                }).then(function (response) { return response.json(); }).catch(function () { return { ok: false }; }).then(function (result) {
+                    if (!result.ok) {
+                        button.disabled = false;
+                        window.duesDeskToast(result.message || 'The payment could not be saved. Check that DuesDesk is still running, then try again.');
+                        return;
+                    }
+                    try { sessionStorage.setItem(TOAST_KEY, result.message); } catch (e) { /* the page still shows it as paid */ }
+                    if (window.duesDeskRememberScroll) window.duesDeskRememberScroll();
+                    window.location.replace(window.location.pathname);
+                });
+            });
+        });
     })();
 </script>
 </body>

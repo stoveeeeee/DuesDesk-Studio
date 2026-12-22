@@ -2445,6 +2445,7 @@
             return {
                 open: function (key, fromEl, focusReturn) { openPanel(key, fromEl ? fromEl.getBoundingClientRect() : null, focusReturn); },
                 close: closePanel,
+                hidePeek: function () { hidePeek(true); suppressPeekUntil = Date.now() + 600; },
                 refresh: function () {
                     if (panelKey) config.renderPanel(panelKey);
                     if (peekKey) config.renderPeek(peekKey);
@@ -3376,7 +3377,7 @@
             return el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
         }
         function overlayOpen() {
-            return document.querySelector('.modal.show, .expand-panel:not([hidden]), .dd-select-menu, .dp-popup:not(.is-closing), .dropdown-menu.show, .hover-peek.is-open, .is-fullscreen');
+            return document.querySelector('.modal.show, .expand-panel:not([hidden]), .text-queue:not([hidden]), .plan-pop:not([hidden]), .dd-select-menu, .dp-popup:not(.is-closing), .dropdown-menu.show, .hover-peek.is-open, .is-fullscreen');
         }
         function pageSearch() {
             return Array.prototype.filter.call(document.querySelectorAll('[data-search-shortcut]'),
@@ -3480,6 +3481,7 @@
             }
             return legacyCopy(text) ? Promise.resolve() : Promise.reject(new Error('Copy failed'));
         }
+        window.duesDeskCopyText = copyText;
         var copyStatus = document.createElement('div');
         copyStatus.className = 'visually-hidden';
         copyStatus.setAttribute('role', 'status');
@@ -3504,10 +3506,8 @@
         };
 
         // Reminder quick actions on the Dues and Rent ledgers:
-        //   [data-reminder-action="email|sms|copy"] with data-reminder-text, data-phone, data-email, data-subject.
-        // Email and Messages open the computer's own apps (Mail/Outlook; Messages on macOS, Phone Link on Windows),
-        // so reminders can go out without a Twilio account.
-        var isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+        //   [data-reminder-action="email|copy"] with data-reminder-text, data-email, data-subject.
+        // Email opens the computer's own app (Mail or Outlook). Texting is the text queue: templates/text-queue.html.
         function openExternal(uri) {
             if (window.desktopBridge && window.desktopBridge.openExternal) window.desktopBridge.openExternal(uri);
             else window.location.href = uri;
@@ -3526,11 +3526,6 @@
                     + '?subject=' + encodeURIComponent(button.dataset.subject || 'Payment reminder')
                     + '&body=' + encodeURIComponent(text));
                 window.duesDeskToast(button.dataset.email ? 'Opening your email app…' : 'Opening your email app. Add the recipient there (no email saved for them).');
-            } else if (action === 'sms') {
-                var phone = (button.dataset.phone || '').replace(/[^0-9+]/g, '');
-                // Messages on macOS reads "&body=", Phone Link and most phones read "?body=".
-                openExternal('sms:' + phone + (isMac ? '&' : '?') + 'body=' + encodeURIComponent(text));
-                window.duesDeskToast('Opening your messaging app…');
             }
         });
         // Table tools for full-screen tables. The table is read as it is displayed right now: columns marked

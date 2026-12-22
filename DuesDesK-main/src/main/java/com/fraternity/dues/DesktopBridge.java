@@ -74,7 +74,7 @@ public class DesktopBridge {
             } catch (Exception e) {
                 javafx.application.Platform.runLater(() -> show(Alert.AlertType.ERROR,
                         "No app on this computer opened the link" + ("sms".equals(scheme)
-                                ? ". On Windows, install Phone Link to send texts from your PC; you can also use Copy reminder." : ".")));
+                                ? ". On Windows, install Phone Link to send texts from your PC; you can also scan the QR code or use Copy Text." : ".")));
             }
         }, "duesdesk-open-link");
         opener.setDaemon(true);

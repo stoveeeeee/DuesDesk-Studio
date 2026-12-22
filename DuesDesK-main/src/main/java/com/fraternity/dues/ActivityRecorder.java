@@ -41,7 +41,7 @@ final class ActivityRecorder {
             Map.entry("clearedUntilDate", "Clearance vouch"), Map.entry("recognizedPayerAliases", "Payer names"),
             Map.entry("venmoDisplayName", "Venmo name"), Map.entry("duesCode", "Dues code"),
             Map.entry("officerReviewSince", "Officer review"), Map.entry("officerReviewReason", "Review reason"),
-            Map.entry("pastDueSince", "Past due since"), Map.entry("smsTemplate", "Friendly reminder text"),
+            Map.entry("pastDueSince", "Past due since"), Map.entry("smsTemplate", "Friendly reminder text"), Map.entry("textQueueTemplate", "Text queue message"),
             Map.entry("autoSendEnabled", "Automatic reminders"), Map.entry("ihqBillAmount", "IHQ bill"),
             Map.entry("ihqStartDate", "IHQ start date"), Map.entry("reconciliationStatus", "Reconciliation"),
             Map.entry("reconciledMemberId", "Matched member"), Map.entry("chairMemberId", "Chair member"),
@@ -55,7 +55,7 @@ final class ActivityRecorder {
         Kind payment = new Kind("Payment", "Payments", "idempotencyKey", text("description"), Map.of(), Set.of(),
                 Set.of("amount"), number("amount"));
         Kind installment = new Kind("Installment", "Payment plans", "id",
-                node -> firstNonBlank(text(node, "description"), "Installment due " + text(node, "dueDate")), Map.of(), Set.of("planId"),
+                node -> firstNonBlank(text(node, "description"), "Installment due " + text(node, "dueDate")), Map.of(), Set.of("planId", "receipts", "lastRemindedAt"),
                 Set.of("amount", "paidAmount"), number("amount"));
         Kind credit = new Kind("Credit", "Credits & discounts", "id", text("description"), Map.of(), Set.of(),
                 Set.of("amount"), number("amount"));
@@ -68,14 +68,14 @@ final class ActivityRecorder {
         memberChildren.put("credits", credit);
         memberChildren.put("reminderLog", step);
         Kind member = new Kind("Member", "Members", "id", text("name"), memberChildren,
-                Set.of("status", "lastTextedDate"), MEMBER_BALANCE, node -> null);
+                Set.of("status", "lastTextedDate", "lastRemindedAt"), MEMBER_BALANCE, node -> null);
         Kind archived = new Kind("Archived member", "Members", "id", text("name"), Map.of(),
-                Set.of("status", "lastTextedDate", "charges", "paymentHistory", "installments", "paymentPlan", "credits", "reminderLog"),
+                Set.of("status", "lastTextedDate", "lastRemindedAt", "charges", "paymentHistory", "installments", "paymentPlan", "credits", "reminderLog"),
                 MEMBER_BALANCE, node -> null);
         Kind rentCharge = new Kind("Rent charge", "Rent", "id", text("description"), Map.of(), Set.of(),
                 Set.of("amount", "pastDueAmount", "paidAmount"), number("amount"));
         Kind resident = new Kind("Resident", "Rent", "id", text("name"), Map.of("charges", rentCharge),
-                Set.of("lastTextedDate"), Set.of("monthlyRent", "balanceDue"), node -> null);
+                Set.of("lastTextedDate", "lastRemindedAt"), Set.of("monthlyRent", "balanceDue"), node -> null);
         Kind flow = new Kind("Cash flow entry", "Cash flow", "id",
                 node -> firstNonBlank(text(node, "description"), text(node, "counterparty")), Map.of(), Set.of(),
                 Set.of("amount"), number("amount"));

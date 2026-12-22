@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 @Service
 public class SmsService {
@@ -83,7 +84,7 @@ public class SmsService {
             if (!store.reserveSmsSlot()) return new SendOutcome(false, "Not sent: daily text limit reached");
         }
         boolean live = isLiveConfigured();
-        boolean sent = sendReminderLocked(member::setLastTextedDate, member.getName(), member.getPhoneNumber(), body);
+        boolean sent = sendReminderLocked(texted(member, PaymentPlans.remindable(member, LocalDate.now())), member.getName(), member.getPhoneNumber(), body);
         return sent ? new SendOutcome(true, live ? "Text sent" : "Simulated text") : new SendOutcome(false, "Not sent: the text failed");
     }
 
@@ -131,15 +132,14 @@ public class SmsService {
 
     public synchronized boolean sendCustomMessageToMember(Member member, String message) {
         if (message == null || message.isBlank()) return false;
-        String messageBody = payLinks(message, payAmount(member, member.getPastDueBalance()), member.getName() + " - Dues")
-                .replace("{name}", member.getName());
+        String messageBody = fillCustomMessage(member, message);
         synchronized (store) {
             if (!store.reserveSmsSlot()) {
                 log.warn("Daily SMS limit reached; custom message not sent.");
                 return false;
             }
         }
-        return sendReminderLocked(member::setLastTextedDate, member.getName(), member.getPhoneNumber(), messageBody);
+        return sendReminderLocked(texted(member, List.of()), member.getName(), member.getPhoneNumber(), messageBody);
     }
 
     private synchronized boolean sendReminderToMember(Member member, ReminderCandidate candidate) {
@@ -151,7 +151,7 @@ public class SmsService {
             }
             messageBody = formatMessage(member, candidate);
         }
-        return sendReminderLocked(member::setLastTextedDate, member.getName(), member.getPhoneNumber(), messageBody);
+        return sendReminderLocked(texted(member, PaymentPlans.remindable(member, LocalDate.now())), member.getName(), member.getPhoneNumber(), messageBody);
     }
 
     public synchronized boolean sendRentReminder(Resident resident) {
@@ -168,9 +168,9 @@ public class SmsService {
             }
             messageBody = customMessage == null || customMessage.isBlank()
                     ? formatRentMessage(resident)
-                    : payLinks(customMessage, resident.getBalanceDue(), rentNote(resident)).replace("{name}", resident.getName());
+                    : fillCustomMessage(resident, customMessage);
         }
-        return sendReminderLocked(resident::setLastTextedDate, resident.getName(), resident.getPhoneNumber(), messageBody);
+        return sendReminderLocked(texted(resident), resident.getName(), resident.getPhoneNumber(), messageBody);
     }
 
     public synchronized int sendRentRemindersToAllWithBalance() {
@@ -189,7 +189,52 @@ public class SmsService {
         return count;
     }
 
-    private boolean sendReminderLocked(java.util.function.Consumer<String> markTexted, String memberName, String phoneNumber, String messageBody) {
+    /** A message written for a group, with {name} and the payment links filled in for one person. */
+    String fillCustomMessage(Member member, String message) {
+        return payLinks(message, payAmount(member, member.getPastDueBalance()), member.getName() + " - Dues").replace("{name}", member.getName());
+    }
+
+    String fillCustomMessage(Resident resident, String message) {
+        return payLinks(message, resident.getBalanceDue(), rentNote(resident)).replace("{name}", resident.getName());
+    }
+
+    /** Sends one text from the text queue exactly as written, within the daily SMS allowance. */
+    public synchronized SendOutcome sendQueued(Member member, List<PaymentInstallment> about, String body) {
+        return sendQueued(texted(member, about), member.getName(), member.getPhoneNumber(), body);
+    }
+
+    public synchronized SendOutcome sendQueued(Resident resident, String body) {
+        return sendQueued(texted(resident), resident.getName(), resident.getPhoneNumber(), body);
+    }
+
+    private SendOutcome sendQueued(Texted markTexted, String name, String phone, String body) {
+        synchronized (store) {
+            if (!store.reserveSmsSlot()) return new SendOutcome(false, "The daily text limit is reached. Open the rest in Messages.");
+        }
+        return sendReminderLocked(markTexted, name, phone, body) ? new SendOutcome(true, "Text sent")
+                : new SendOutcome(false, "Twilio did not accept the text. See the message log in Settings.");
+    }
+
+    /** Notes when someone was texted: the display text, and the time ({@code at}), which is null for a simulated text. */
+    private interface Texted { void at(String shown, String at); }
+
+    private static Texted texted(Member member, List<PaymentInstallment> about) {
+        return (shown, at) -> {
+            member.setLastTextedDate(shown);
+            if (at == null) return;
+            member.setLastRemindedAt(at);
+            about.forEach(item -> item.setLastRemindedAt(at));
+        };
+    }
+
+    private static Texted texted(Resident resident) {
+        return (shown, at) -> {
+            resident.setLastTextedDate(shown);
+            if (at != null) resident.setLastRemindedAt(at);
+        };
+    }
+
+    private boolean sendReminderLocked(Texted markTexted, String memberName, String phoneNumber, String messageBody) {
         String nowStr = LocalDateTime.now().format(DISPLAY_FMT);
         Store.TwilioCredentials savedCredentials = store.getTwilioCredentials();
         boolean useSavedCredentials = savedCredentials != null && savedCredentials.enabled();
@@ -201,7 +246,7 @@ public class SmsService {
         if (simulate) {
             log.info("Simulated SMS reminder dispatched.");
             synchronized (store) {
-                markTexted.accept(nowStr);
+                markTexted.at(nowStr, null);
                 store.addSmsLog(new SmsLog(nowStr, memberName, phoneNumber, messageBody, "SIMULATED"));
             }
             return true;
@@ -228,7 +273,7 @@ public class SmsService {
                 ).create();
 
                 synchronized (store) {
-                    markTexted.accept(nowStr);
+                    markTexted.at(nowStr, LocalDateTime.now().withNano(0).toString());
                     store.addSmsLog(new SmsLog(nowStr, memberName, phoneNumber, messageBody, "TWILIO LIVE"));
                 }
                 return true;
