@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/root/.m2 mvn -B -q -DskipTests package
 FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -S dues && adduser -S -G dues dues \
     && mkdir /data && chown dues:dues /data
-COPY --from=build /build/target/dues-manager-1.0.0.jar /app/app.jar
+COPY --from=build /build/target/dues-manager-*.jar /app/app.jar
 USER dues
 
 # Inside the container the app runs as a plain web service (no JavaFX window), so bind all interfaces on a fixed

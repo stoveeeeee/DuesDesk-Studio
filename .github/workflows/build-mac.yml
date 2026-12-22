@@ -5,7 +5,7 @@ on:
     inputs:
       release_tag:
         description: Existing release to attach the installers to (leave blank to skip)
-        default: v1.0.0
+        default: ''
   push:
     tags: ['v*']            # also runs when you push a tag like v1.0.1
 
@@ -41,20 +41,23 @@ jobs:
       - name: Build jar
         run: mvn -B -DskipTests clean package
 
+      # The version comes from pom.xml, so an installer always says which release it is and can replace an older one.
       - name: Stage jar
         run: |
           mkdir -p dist
-          cp target/dues-manager-1.0.0.jar dist/
+          VERSION=$(mvn -q -DforceStdout help:evaluate -Dexpression=project.version)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp "target/dues-manager-$VERSION.jar" dist/
 
       - name: Package .dmg installer
         run: |
-          jpackage --type dmg --name DuesDesk --app-version 1.0.0 \
-            --input dist --main-jar dues-manager-1.0.0.jar \
+          jpackage --type dmg --name DuesDesk --app-version "$VERSION" \
+            --input dist --main-jar "dues-manager-$VERSION.jar" \
             --main-class org.springframework.boot.loader.launch.JarLauncher \
             --runtime-image "$JAVA_HOME" \
             --icon DuesDesk.icns \
             --dest installers
-          mv installers/DuesDesk-1.0.0.dmg "installers/DuesDesk-1.0.0-${{ matrix.arch }}.dmg"
+          mv "installers/DuesDesk-$VERSION.dmg" "installers/DuesDesk-$VERSION-${{ matrix.arch }}.dmg"
 
       - uses: actions/upload-artifact@v4
         with:

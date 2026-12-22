@@ -13,7 +13,7 @@
 
     <groupId>com.fraternity</groupId>
     <artifactId>dues-manager</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <name>DuesDesk</name>
 
     <properties>
@@ -96,8 +96,8 @@
 
         <!--
           Native installer: mvn -Pjpackage -DskipTests package
-            macOS   -> target/installer/DuesDesk-1.0.0.dmg
-            Windows -> target/installer/DuesDesk-1.0.0.msi (needs the WiX Toolset on PATH; use -Djpackage.type=exe for an .exe)
+            macOS   -> target/installer/DuesDesk-1.1.0.dmg
+            Windows -> target/installer/DuesDesk-1.1.0.msi (needs the WiX Toolset on PATH; use -Djpackage.type=exe for an .exe)
           See packaging/package-mac.sh and packaging/package-windows.ps1.
         -->
         <profile>

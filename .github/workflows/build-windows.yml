@@ -5,7 +5,7 @@ on:
     inputs:
       release_tag:
         description: Existing release to attach the installer to (leave blank to skip)
-        default: v1.0.0
+        default: ''
   push:
     tags: ['v*']            # also runs when you push a tag like v1.0.1
 
@@ -40,17 +40,20 @@ jobs:
       - name: Build jar
         run: mvn -B -DskipTests clean package
 
+      # The version comes from pom.xml, so an installer always says which release it is and can replace an older one.
       - name: Stage jar
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/dues-manager-1.0.0.jar dist/
+          $version = (mvn -q -DforceStdout help:evaluate "-Dexpression=project.version" | Select-Object -Last 1).Trim()
+          Add-Content $env:GITHUB_ENV "VERSION=$version"
+          Copy-Item "target/dues-manager-$version.jar" dist/
 
       - name: Package .exe installer
         shell: pwsh
         run: |
-          & "$env:JAVA_HOME\bin\jpackage.exe" --type exe --name DuesDesk --app-version 1.0.0 `
-            --input dist --main-jar dues-manager-1.0.0.jar `
+          & "$env:JAVA_HOME\bin\jpackage.exe" --type exe --name DuesDesk --app-version $env:VERSION `
+            --input dist --main-jar "dues-manager-$env:VERSION.jar" `
             --main-class org.springframework.boot.loader.launch.JarLauncher `
             --runtime-image "$env:JAVA_HOME" `
             --icon DuesDesk.ico `
@@ -62,8 +65,8 @@ jobs:
       - name: Package portable app
         shell: pwsh
         run: |
-          & "$env:JAVA_HOME\bin\jpackage.exe" --type app-image --name DuesDesk --app-version 1.0.0 `
-            --input dist --main-jar dues-manager-1.0.0.jar `
+          & "$env:JAVA_HOME\bin\jpackage.exe" --type app-image --name DuesDesk --app-version $env:VERSION `
+            --input dist --main-jar "dues-manager-$env:VERSION.jar" `
             --main-class org.springframework.boot.loader.launch.JarLauncher `
             --runtime-image "$env:JAVA_HOME" `
             --icon DuesDesk.ico `
