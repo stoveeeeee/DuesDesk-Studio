@@ -27,6 +27,11 @@ public final class SpendingAdvisor {
 
     /** Dues payments dated on/after {@code startDate} (blank = all recorded) come off the IHQ bill first. */
     public static IhqProgress ihqProgress(List<Member> members, double bill, String startDate) {
+        return ihqProgress(members, bill, startDate, 0);
+    }
+
+    /** {@code paidToHeadquarters} is what was really sent. The bill is covered by whichever is more. */
+    public static IhqProgress ihqProgress(List<Member> members, double bill, String startDate, double paidToHeadquarters) {
         LocalDate start = null;
         try {
             if (startDate != null && !startDate.isBlank()) start = LocalDate.parse(startDate);
@@ -44,9 +49,14 @@ public final class SpendingAdvisor {
                 collected += payment.getAmount();
             }
         }
+        // Dues marked paid without a payment count from the month they were marked.
+        for (Member member : members) {
+            if (member.getPaidUnlistedMonth() != null && (start == null
+                    || !YearMonth.parse(member.getPaidUnlistedMonth()).isBefore(YearMonth.from(start)))) collected += member.getPaidUnlisted();
+        }
         if (!(bill > 0)) return new IhqProgress(0, 0, 0, 0);
-        double paidOff = Math.min(bill, collected);
-        return new IhqProgress(bill, paidOff, bill - paidOff, paidOff / bill * 100);
+        double paidOff = Money.cents(Math.min(bill, Math.max(collected, paidToHeadquarters)));
+        return new IhqProgress(bill, paidOff, Money.cents(bill - paidOff), paidOff / bill * 100);
     }
 
     /**
@@ -77,7 +87,11 @@ public final class SpendingAdvisor {
             }
         }
         if (byMonth.isEmpty()) return members.stream().mapToDouble(Member::getPaidThisMonth).sum();
-        return byMonth.values().stream().mapToDouble(Double::doubleValue).average().orElse(0);
+        // A month with no payments is a month of no income: skipping it would make the average look better than it was.
+        YearMonth first = java.util.Collections.min(byMonth.keySet());
+        YearMonth last = java.util.Collections.max(byMonth.keySet());
+        long months = java.time.temporal.ChronoUnit.MONTHS.between(first, last) + 1;
+        return byMonth.values().stream().mapToDouble(Double::doubleValue).sum() / months;
     }
 
     public static Advice evaluate(double expense, double averageIncome, double collectionRate,

@@ -30,13 +30,13 @@ final class ActivityRecorder {
         boolean singleton() { return key == null; }
     }
 
-    private static final Set<String> MEMBER_BALANCE = Set.of("totalOwed", "pastDueBalance", "paidThisMonth");
-    private static final Set<String> RESIDENT_BALANCE = Set.of("balanceDue");
-    private static final Set<String> BALANCE_DRIVERS = Set.of("charges", "paymentHistory", "credits", "installments");
+    private static final Set<String> MEMBER_BALANCE = Set.of("totalOwed", "pastDueBalance", "creditBalance");
+    private static final Set<String> RESIDENT_BALANCE = Set.of("balanceDue", "creditBalance");
+    private static final Set<String> BALANCE_DRIVERS = Set.of("charges", "paymentHistory", "credits", "installments", "payments");
     private static final Set<String> ALLOCATION_FIELDS = Set.of("paidAmount", "pastDueAmount");
     private static final Map<String, String> FIELD_LABELS = Map.ofEntries(
             Map.entry("totalOwed", "Balance"), Map.entry("pastDueBalance", "Past due"),
-            Map.entry("paidThisMonth", "Paid this month"), Map.entry("balanceDue", "Rent balance"),
+            Map.entry("paidThisMonth", "Paid this month"), Map.entry("creditBalance", "Credit"), Map.entry("greekBillId", "GreekBill ID"), Map.entry("balanceDue", "Rent balance"),
             Map.entry("phoneNumber", "Phone"), Map.entry("muteReminders", "Reminders muted"),
             Map.entry("clearedUntilDate", "Clearance vouch"), Map.entry("recognizedPayerAliases", "Payer names"),
             Map.entry("venmoDisplayName", "Venmo name"), Map.entry("duesCode", "Dues code"),
@@ -69,14 +69,16 @@ final class ActivityRecorder {
         memberChildren.put("credits", credit);
         memberChildren.put("reminderLog", step);
         Kind member = new Kind("Member", "Members", "id", text("name"), memberChildren,
-                Set.of("status", "lastTextedDate", "lastRemindedAt"), MEMBER_BALANCE, node -> null);
+                Set.of("status", "lastTextedDate", "lastRemindedAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth"), MEMBER_BALANCE, node -> null);
         Kind archived = new Kind("Archived member", "Members", "id", text("name"), Map.of(),
-                Set.of("status", "lastTextedDate", "lastRemindedAt", "charges", "paymentHistory", "installments", "paymentPlan", "credits", "reminderLog"),
+                Set.of("status", "lastTextedDate", "lastRemindedAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth", "charges", "paymentHistory", "installments", "paymentPlan", "credits", "reminderLog"),
                 MEMBER_BALANCE, node -> null);
         Kind rentCharge = new Kind("Rent charge", "Rent", "id", text("description"), Map.of(), Set.of(),
                 Set.of("amount", "pastDueAmount", "paidAmount"), number("amount"));
-        Kind resident = new Kind("Resident", "Rent", "id", text("name"), Map.of("charges", rentCharge),
-                Set.of("lastTextedDate", "lastRemindedAt"), Set.of("monthlyRent", "balanceDue"), node -> null);
+        Kind rentPayment = new Kind("Rent payment", "Rent", "id", node -> "Rent payment", Map.of(), Set.of("inCash"),
+                Set.of("amount"), number("amount"));
+        Kind resident = new Kind("Resident", "Rent", "id", text("name"), Map.of("charges", rentCharge, "payments", rentPayment),
+                Set.of("lastTextedDate", "lastRemindedAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth"), Set.of("monthlyRent", "balanceDue", "creditBalance"), node -> null);
         Kind flow = new Kind("Cash flow entry", "Cash flow", "id",
                 node -> firstNonBlank(text(node, "description"), text(node, "counterparty")), Map.of(), Set.of(),
                 Set.of("amount"), number("amount"));
@@ -363,6 +365,10 @@ final class ActivityRecorder {
                     && !ActivityEntry.CHANGED.equals(entry.getAction()));
             boolean moneyMoved = nested.stream().anyMatch(entry -> ("paymentHistory".equals(entry.getCollection())
                     || "credits".equals(entry.getCollection())) && !ActivityEntry.CHANGED.equals(entry.getAction()));
+            // Where the money went is kept on the payment, so undoing it can take it back from there.
+            ActivityEntry money = nested.stream().filter(entry -> ("paymentHistory".equals(entry.getCollection())
+                    || "credits".equals(entry.getCollection())) && ActivityEntry.ADDED.equals(entry.getAction())).findFirst()
+                    .orElseGet(ActivityEntry::new);
             List<ActivityEntry.FieldChange> balanceChanges = new ArrayList<>();
             if (driven && ownerEntry != null) {
                 ownerEntry.getChanges().removeIf(change -> {
@@ -376,6 +382,7 @@ final class ActivityRecorder {
                 if (moneyMoved && ActivityEntry.CHANGED.equals(entry.getAction())
                         && ("charges".equals(entry.getCollection()) || "installments".equals(entry.getCollection()))
                         && entry.getChanges().stream().allMatch(change -> ALLOCATION_FIELDS.contains(change.getField()))) {
+                    money.addAllocation(entry);
                     drop.add(entry);
                     continue;
                 }
@@ -411,6 +418,7 @@ final class ActivityRecorder {
                     case "Credit" -> "Credit applied to " + who + ": " + label + money;
                     case "Installment" -> "Installment scheduled for " + who + ": " + label + money;
                     case "Reminder step" -> label + " for " + who;
+                    case "Rent payment" -> "Rent payment recorded for " + who + ": " + money(nz(entry.getAmount()));
                     case "Rent charge" -> "Rent charge added to " + who + ": " + label + money;
                     default -> type + " added to " + blankTo(who, "record") + ": " + label + money;
                 };

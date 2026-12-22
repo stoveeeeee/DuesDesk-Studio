@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Review GreekBill import | DuesDesk</title>
+    <link href="/vendor/inter/inter.css" rel="stylesheet">
+    <link href="/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link href="/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        .import-table td, .import-table th { vertical-align: middle; }
+        .import-table .pick { width: 2.75rem; }
+        .import-table .amounts { white-space: nowrap; }
+        .import-table .decide { min-width: 15rem; }
+        .import-table .who { min-width: 12rem; overflow-wrap: anywhere; }
+        .import-row.is-off .amounts, .import-row.is-off .outcome { opacity: .55; }
+        .import-bar { position: sticky; bottom: .75rem; z-index: 20; }
+        .import-options { display: grid; gap: .35rem; }
+    </style>
+<th:block th:replace="~{fragments :: navStyles}"></th:block>
+<script th:replace="~{fragments :: themeInit}"></script>
+</head>
+<body>
+    <div th:replace="~{fragments :: appHeader('upload')}"></div>
+<main class="container-xxl px-3 px-md-4 py-4 pb-5" id="importReview" th:attr="data-token=${review.token}">
+    <div th:if="${toast}" class="alert shadow-sm" th:classappend="${toastTone == 'warning'} ? 'alert-warning' : 'alert-success'" role="status" th:text="${toast}"></div>
+    <div class="page-header">
+        <div>
+            <div class="page-eyebrow">Import</div>
+            <h2 class="page-title">Review GreekBill import</h2>
+            <p class="page-lede">Nothing has changed yet. Only the accounts you tick are updated, and nobody is ever removed.</p>
+        </div>
+    </div>
+
+    <section class="surface-card mb-3" aria-label="The file">
+        <div class="card-body-pad d-flex flex-wrap align-items-center gap-3">
+            <div class="min-w-0 me-auto">
+                <div class="fw-semibold text-break" th:text="${review.fileName}"></div>
+                <div class="small text-muted tabular-nums" th:text="${review.accounts} + (${review.accounts == 1} ? ' account' : ' accounts') + ', ' + ${format.money(review.fileTotal)} + ' in total'"></div>
+            </div>
+            <span class="badge-status badge-success" th:if="${review.totalChecked}">Adds up to the report's total</span>
+        </div>
+    </section>
+
+    <section class="surface-card mb-3" id="importSettings" th:if="${review.anythingToDo}" aria-labelledby="settingsTitle">
+        <div class="card-body-pad">
+            <h3 class="section-title mb-2" id="settingsTitle">When GreekBill shows a lower balance</h3>
+            <div class="row g-3 align-items-end">
+                <div class="col-12 col-md-5">
+                    <label class="form-label-fintech" for="lowerDefault">What happened</label>
+                    <select id="lowerDefault" class="form-select">
+                        <option value="payment">They paid: record a payment</option>
+                        <option value="adjust">The number was wrong: only correct it</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-3">
+                    <label class="form-label-fintech" for="importDate">Date the changes</label>
+                    <input type="date" id="importDate" class="form-control" th:value="${today}" th:attr="max=${today}">
+                </div>
+                <p class="col-12 small text-muted mb-0">A recorded payment counts as dues collected and as cash. If you also import the bank deposits GreekBill sends you,
+                    dismiss those in Cash Flow so the same money isn't counted twice.</p>
+            </div>
+        </div>
+    </section>
+
+    <th:block th:each="group : ${groups}" th:unless="${group.items.isEmpty()}">
+        <section class="surface-card mb-3" th:attr="aria-label=${group.title},data-group=${group.state}">
+            <div class="card-head">
+                <div>
+                    <h3 class="section-title"><span th:text="${group.title}"></span> <span class="badge-status badge-neutral tabular-nums" th:text="${group.items.size()}"></span></h3>
+                    <p class="section-subtitle" th:text="${group.help}"></p>
+                </div>
+                <div class="d-flex gap-2" th:if="${group.items.size() > 1}">
+                    <button type="button" class="btn btn-fintech-outline btn-sm" data-tick="all">Tick all</button>
+                    <button type="button" class="btn btn-fintech-outline btn-sm" data-tick="none">Untick all</button>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-fintech import-table mb-0">
+                    <thead><tr><th class="pick"><span class="visually-hidden">Include</span></th><th>Account</th><th class="text-end">In DuesDesk</th><th class="text-end">In GreekBill</th><th>What to do</th></tr></thead>
+                    <tbody>
+                    <tr class="import-row" th:each="item : ${group.items}"
+                        th:attr="data-row=${item.row},data-state=${item.state},data-member=${item.memberId},data-before=${item.before},data-after=${item.after},data-keep=${item.state == 'CHANGE' and !item.ticked and item.note != ''}">
+                        <td class="pick"><input class="form-check-input" type="checkbox" data-pick th:checked="${item.ticked}" th:attr="aria-label='Include ' + ${item.name}"></td>
+                        <td class="who">
+                            <div class="fw-semibold" th:text="${item.memberName == null ? item.name : item.memberName}"></div>
+                            <div class="small text-muted" th:if="${item.memberName != null and item.memberName != item.name}" th:text="'GreekBill: ' + ${item.name}"></div>
+                            <div class="small text-muted tabular-nums" th:unless="${#strings.isEmpty(item.greekBillId)}" th:text="'ID ' + ${item.greekBillId}"></div>
+                            <div class="small mt-1" th:unless="${#strings.isEmpty(item.note)}" th:text="${item.note}"></div>
+                        </td>
+                        <td class="text-end amounts tabular-nums"><span data-shown-before th:text="${item.state == 'CHANGE' ? format.money(item.before) : '—'}"></span></td>
+                        <td class="text-end amounts tabular-nums fw-semibold" th:text="${format.money(item.after)}"></td>
+                        <td class="decide">
+                            <select class="form-select form-select-sm mb-1" data-who th:if="${item.state == 'ASK'}" th:attr="aria-label='Who is ' + ${item.name}">
+                                <option value="" selected>Choose who this is…</option>
+                                <option th:each="candidate : ${item.candidates}" th:value="${candidate.id}" th:attr="data-balance=${candidate.balance}"
+                                        th:text="${candidate.name} + ' (' + ${format.money(candidate.balance)} + ', ' + ${candidate.reason} + ')'"></option>
+                                <option value="new">Someone new: add an account</option>
+                            </select>
+                            <div class="import-options">
+                                <div data-how-slot></div>
+                                <div class="small outcome tabular-nums" data-outcome></div>
+                                <label class="small d-flex gap-2 align-items-start" th:if="${item.state == 'CHANGE' and !#strings.isEmpty(item.phone)}">
+                                    <input class="form-check-input flex-shrink-0" type="checkbox" data-phone>
+                                    <span th:text="'Change phone from ' + (${#strings.isEmpty(item.memberPhone)} ? 'none' : ${item.memberPhone}) + ' to ' + ${item.phone}"></span></label>
+                                <label class="small d-flex gap-2 align-items-start" th:if="${item.state == 'CHANGE' and !#strings.isEmpty(item.roster)}">
+                                    <input class="form-check-input flex-shrink-0" type="checkbox" data-roster>
+                                    <span th:text="'Move from ' + ${item.memberRoster} + ' to ' + ${item.roster}"></span></label>
+                                <div class="small text-muted" th:if="${item.state == 'NEW'}" th:text="'Goes on the ' + ${item.roster} + ' roster'"></div>
+                            </div>
+                        </td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </th:block>
+
+    <section class="surface-card mb-3" th:with="same=${review.in('SAME')}" aria-label="Accounts that stay as they are">
+        <div class="card-body-pad">
+            <details th:unless="${same.isEmpty()}">
+                <summary class="fw-semibold"><span class="tabular-nums" th:text="${same.size()}"></span> already match</summary>
+                <ul class="list-unstyled small mt-2 mb-0"><li th:each="item : ${same}" class="d-flex justify-content-between gap-3 py-1"
+                    data-same th:attr="data-after=${item.after}"><span class="text-break" th:text="${item.memberName}"></span><span class="tabular-nums" th:text="${format.money(item.after)}"></span></li></ul>
+            </details>
+            <p class="mb-0 text-muted small" th:if="${same.isEmpty()}">No account in the file already matches DuesDesk exactly.</p>
+            <details class="mt-2" th:unless="${review.missing.isEmpty()}">
+                <summary class="fw-semibold"><span class="tabular-nums" th:text="${review.missing.size()}"></span> on your roster but not in the file: kept as they are</summary>
+                <ul class="list-unstyled small mt-2 mb-0"><li th:each="member : ${review.missing}" class="d-flex justify-content-between gap-3 py-1">
+                    <span class="text-break" th:text="${member.name}"></span><span class="tabular-nums" th:text="${format.money(member.totalOwed - member.creditBalance)}"></span></li></ul>
+            </details>
+        </div>
+    </section>
+
+    <section class="surface-card import-bar" aria-label="Apply">
+        <div class="card-body-pad d-flex flex-wrap align-items-center gap-3">
+            <div class="me-auto" role="status" aria-live="polite">
+                <div class="fw-semibold tabular-nums" id="importSummary"></div>
+                <div class="small text-muted tabular-nums" id="importTotal"></div>
+            </div>
+            <form th:action="@{/upload-csv/{token}/discard(token=${review.token})}" method="post" class="m-0">
+                <button type="submit" class="btn btn-fintech-outline" th:text="${review.anythingToDo ? 'Cancel import' : 'Done'}"></button>
+            </form>
+            <form th:if="${review.anythingToDo}" th:action="@{/upload-csv/{token}/apply(token=${review.token})}" method="post" id="importForm" class="m-0">
+                <input type="hidden" name="decisions" id="importDecisions">
+                <input type="hidden" name="date" id="importDateField">
+                <button type="submit" class="btn btn-fintech-primary" id="importApply" data-loading-label="Saving…">Apply</button>
+            </form>
+        </div>
+    </section>
+</main>
+<script th:inline="javascript">
+(function () {
+    var fileTotal = /*[[${review.fileTotal}]]*/ 0;
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.import-row'));
+    var lower = document.getElementById('lowerDefault');
+    var apply = document.getElementById('importApply');
+    var form = document.getElementById('importForm');
+
+    function money(value) {
+        var text = Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return value <= -0.005 ? '$' + text + ' credit' : '$' + text;
+    }
+    function cents(value) { return Math.round(value * 100) / 100; }
+    function plural(count, one, many) { return count + ' ' + (count === 1 ? one : many); }
+
+    /* What a row would do right now, from its controls. */
+    function read(row) {
+        var who = row.querySelector('[data-who]');
+        var target = who ? who.value : (row.dataset.state === 'NEW' ? 'new' : row.dataset.member);
+        var before = Number(row.dataset.before);
+        if (who) {
+            var option = who.selectedOptions[0];
+            before = option && option.dataset.balance ? Number(option.dataset.balance) : 0;
+        }
+        var how = row.querySelector('[data-how]');
+        return { row: row, target: target, before: before, after: Number(row.dataset.after), change: cents(Number(row.dataset.after) - before),
+            how: how ? how.value : 'payment', picked: row.querySelector('[data-pick]').checked && target !== '' };
+    }
+
+    /* The balance choice depends on whether GreekBill's number is higher or lower, and that can change with who it is. */
+    function buildChoice(row) {
+        var state = read(row);
+        var slot = row.querySelector('[data-how-slot]');
+        slot.textContent = '';
+        if (state.target === '' || state.target === 'new' || Math.abs(state.change) < 0.005) return;
+        var select = document.createElement('select');
+        select.className = 'form-select form-select-sm';
+        select.setAttribute('data-how', '');
+        select.setAttribute('aria-label', 'What to do with the balance');
+        var choices = state.change < 0
+            ? [['payment', 'Record a ' + money(-state.change) + ' payment'], ['adjust', 'Only correct the balance by ' + money(-state.change)]]
+            : [['charge', 'Add ' + money(state.change) + ' to what they owe']];
+        choices.push(['keep', 'Keep the balance in DuesDesk']);
+        choices.forEach(function (choice) { select.add(new Option(choice[1], choice[0])); });
+        if (row.dataset.keep === 'true') select.value = 'keep';
+        else if (state.change < 0) select.value = lower.value;
+        slot.appendChild(select);
+        if (window.duesDeskEnhanceControls) window.duesDeskEnhanceControls(slot);
+    }
+
+    function refresh() {
+        var updated = 0, added = 0, paid = 0, corrected = 0, charged = 0, open = 0, total = 0;
+        document.querySelectorAll('[data-same]').forEach(function (item) { total += Number(item.dataset.after); });
+        rows.forEach(function (row) {
+            var state = read(row);
+            var who = row.querySelector('[data-who]');
+            var outcome = row.querySelector('[data-outcome]');
+            if (who) {
+                row.querySelector('[data-shown-before]').textContent = state.target && state.target !== 'new' ? money(state.before) : '—';
+                if (!state.target) open += 1;
+            }
+            row.classList.toggle('is-off', !state.picked);
+            var kept = state.how === 'keep';
+            if (state.picked && state.target === 'new') { added += 1; total += state.after; }
+            else if (state.picked) {
+                updated += 1;
+                total += kept ? state.before : state.after;
+                if (!kept && state.change > 0) charged += state.change;
+                if (state.change < 0 && state.how === 'payment') paid -= state.change;
+                if (state.change < 0 && state.how === 'adjust') corrected -= state.change;
+            } else total += state.target === 'new' ? 0 : state.before;
+            outcome.textContent = !state.target ? 'Left out until you choose'
+                : !state.picked ? (state.target === 'new' ? 'Not added' : 'Stays at ' + money(state.before))
+                : state.target === 'new' ? 'New account with ' + money(state.after)
+                : 'New balance ' + money(kept ? state.before : state.after);
+        });
+        var parts = [];
+        if (updated) parts.push(plural(updated, 'account updated', 'accounts updated'));
+        if (added) parts.push(plural(added, 'account added', 'accounts added'));
+        if (paid) parts.push(money(paid) + ' recorded as paid');
+        if (corrected) parts.push(money(corrected) + ' corrected down');
+        if (charged) parts.push(money(charged) + ' added to balances');
+        var summary = document.getElementById('importSummary');
+        summary.textContent = parts.length ? parts.join(', ') : (rows.length ? 'Nothing is ticked' : 'Everything in the file already matches DuesDesk');
+        total = cents(total);
+        var note = Math.abs(total - fileTotal) < 0.005 ? 'These accounts will add up to ' + money(total) + ', the same as GreekBill.'
+            : 'These accounts will add up to ' + money(total) + '. GreekBill has ' + money(fileTotal) + '.';
+        document.getElementById('importTotal').textContent = note + (open ? ' ' + plural(open, 'account needs', 'accounts need') + ' an answer or will be left out.' : '');
+        if (apply && apply.dataset.busy !== 'true') apply.disabled = !(updated + added);
+    }
+
+    rows.forEach(function (row) {
+        buildChoice(row);
+        row.addEventListener('change', function (event) {
+            var pick = row.querySelector('[data-pick]');
+            if (event.target.matches('[data-who]')) {
+                pick.checked = event.target.value !== '';
+                buildChoice(row);
+            } else if (event.target.matches('[data-pick]') && pick.checked && row.dataset.keep === 'true' && !row.querySelector('[data-phone]:checked, [data-roster]:checked')) {
+                /* Ticking a row that suggested keeping the balance means the change is wanted. */
+                delete row.dataset.keep;
+                buildChoice(row);
+            } else if (event.target.matches('[data-phone], [data-roster]') && event.target.checked && !pick.checked) {
+                pick.checked = true;
+                var how = row.querySelector('[data-how]');
+                if (how) { how.value = 'keep'; how.dispatchEvent(new Event('change', { bubbles: true })); }
+            } else if (event.target.matches('[data-how]') && event.target.value !== 'keep') pick.checked = true;
+            refresh();
+        });
+    });
+    if (lower) lower.addEventListener('change', function () { rows.forEach(buildChoice); refresh(); });
+    document.querySelectorAll('[data-tick]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            button.closest('[data-group]').querySelectorAll('.import-row').forEach(function (row) {
+                var who = row.querySelector('[data-who]');
+                row.querySelector('[data-pick]').checked = button.dataset.tick === 'all' && !(who && !who.value);
+            });
+            refresh();
+        });
+    });
+    if (form) form.addEventListener('submit', function () {
+        document.getElementById('importDateField').value = document.getElementById('importDate').value;
+        document.getElementById('importDecisions').value = JSON.stringify(rows.map(read).filter(function (state) { return state.picked; }).map(function (state) {
+            var phone = state.row.querySelector('[data-phone]'), roster = state.row.querySelector('[data-roster]');
+            return { row: Number(state.row.dataset.row), action: state.target === 'new' ? 'create' : 'update', memberId: state.target === 'new' ? null : state.target,
+                how: state.how, expected: state.before, phone: !!(phone && phone.checked), roster: !!(roster && roster.checked) };
+        }));
+    }, true);
+    refresh();
+})();
+</script>
+</body>
+</html>

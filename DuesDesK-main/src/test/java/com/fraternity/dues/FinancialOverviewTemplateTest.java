@@ -41,7 +41,7 @@ class FinancialOverviewTemplateTest {
         pending.setReconciliationStatus("PENDING");
         AppSettings settings = new AppSettings();
         settings.setOpeningCashBalance(1000);
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of(member));
         when(store.getArchivedMembers()).thenReturn(List.of());
         when(store.getFlowEntries()).thenReturn(List.of(pending));
@@ -68,7 +68,7 @@ class FinancialOverviewTemplateTest {
         WebContext context = new WebContext(exchange, java.util.Locale.ENGLISH, model);
         String html = templateEngine.process("numbers", context);
 
-        assertTrue(html.contains("Overall cash available"));
+        assertTrue(html.contains("Cash on hand"));
         assertTrue(html.contains("Cash available to spend"));
         assertTrue(html.contains("Expected dues within one week"));
         assertTrue(html.contains("$1,110.00"));
@@ -104,7 +104,7 @@ class FinancialOverviewTemplateTest {
         assertTrue(html.contains("This is a rules-based budgeting aid"));
         assertTrue(html.contains("1 transaction needs reconciliation"));
         assertTrue(html.contains("Review Cash Flow"));
-        assertTrue(html.indexOf("Overall cash available") < html.indexOf("id=\"spendCalculator\""));
+        assertTrue(html.indexOf("Cash on hand") < html.indexOf("id=\"spendCalculator\""));
     }
 
     @Test
@@ -113,7 +113,7 @@ class FinancialOverviewTemplateTest {
         member.setPaymentHistory(List.of(new PaymentRecord("2026-10-01", 100, "Dues")));
         AppSettings settings = new AppSettings();
         settings.setOpeningCashBalance(2000);
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of(member));
         when(store.getArchivedMembers()).thenReturn(List.of());
         when(store.getFlowEntries()).thenReturn(List.of());
@@ -132,7 +132,7 @@ class FinancialOverviewTemplateTest {
 
     @Test
     void calculatorShowsValidationForMalformedCommaFormattedAmount() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of());
         when(store.getArchivedMembers()).thenReturn(List.of());
         when(store.getFlowEntries()).thenReturn(List.of());

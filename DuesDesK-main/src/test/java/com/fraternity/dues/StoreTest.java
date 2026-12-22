@@ -213,6 +213,8 @@ class StoreTest {
 
         assertEquals(100, store.getMembers().getFirst().getTotalOwed());
         store.getSettings().setLateFeesEnabled(true);
+        assertEquals(100, store.getMembers().getFirst().getTotalOwed(), "the last day of grace is still on time");
+        charge.setDueDate(LocalDate.now().minusDays(8).toString());
         store.getMembers();
 
         assertEquals(2, member.getCharges().size());

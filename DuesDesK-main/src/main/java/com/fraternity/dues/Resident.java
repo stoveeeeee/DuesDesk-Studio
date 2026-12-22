@@ -23,6 +23,22 @@ public class Resident {
     /** Optional, for "Open in Email" reminders. */
     private String email = "";
 
+    /** Rent paid beyond what is due. New charges use it up first. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    private double creditBalance;
+    /** Every rent payment recorded since 1.2, oldest first. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private java.util.List<RentPayment> payments = new java.util.ArrayList<>();
+    /** Rent marked as paid with no payment behind it, and its month. See {@link Member#getPaidUnlisted()}. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    private double paidUnlisted;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String paidUnlistedMonth;
+
+    /** {@code inCash} is false when the same deposit reaches Cash Flow another way, such as a bank import. */
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record RentPayment(String id, String date, double amount, boolean inCash) {}
+
     public Resident() {}
 
     public Resident(String id, String name, String phoneNumber, String room,
@@ -58,6 +74,22 @@ public class Resident {
     public void setMonthlyRent(double monthlyRent) { this.monthlyRent = Money.cents(monthlyRent); }
     public double getBalanceDue() { return balanceDue; }
     public void setBalanceDue(double balanceDue) { this.balanceDue = Money.cents(balanceDue); }
+    public double getCreditBalance() { return creditBalance; }
+    public void setCreditBalance(double creditBalance) { this.creditBalance = Money.cents(creditBalance); }
+    public java.util.List<RentPayment> getPayments() { return payments; }
+    public void setPayments(java.util.List<RentPayment> payments) { this.payments = payments == null ? new java.util.ArrayList<>() : payments; }
+    public double getPaidUnlisted() { return paidUnlisted; }
+    public void setPaidUnlisted(double paidUnlisted) { this.paidUnlisted = Money.cents(paidUnlisted); }
+    public String getPaidUnlistedMonth() { return paidUnlistedMonth; }
+    public void setPaidUnlistedMonth(String paidUnlistedMonth) { this.paidUnlistedMonth = paidUnlistedMonth; }
+
+    /** Moves the rent balance by {@code amount}: a charge is above 0, a payment below. Past 0 it becomes credit. */
+    void addToBalance(double amount) {
+        double net = Money.cents(balanceDue - creditBalance + amount);
+        setBalanceDue(Math.max(0, net));
+        setCreditBalance(Math.max(0, -net));
+    }
+
     public double getPaidThisMonth() { return paidThisMonth; }
     public void setPaidThisMonth(double paidThisMonth) { this.paidThisMonth = Money.cents(paidThisMonth); }
     public String getLastRemindedAt() { return lastRemindedAt; }

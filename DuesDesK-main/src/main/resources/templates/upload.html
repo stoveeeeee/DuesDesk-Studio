@@ -41,15 +41,15 @@
                     <span class="icon-tile tint-mint" aria-hidden="true"><i class="bi bi-file-earmark-spreadsheet"></i></span>
                     <div>
                         <h3 class="section-title" id="greekbillTitle">GreekBill balance sync</h3>
-                        <p class="section-subtitle">Updates each member's balances</p>
+                        <p class="section-subtitle">Compares balances and asks before changing them</p>
                     </div>
                 </div>
                 <div class="card-body-pad d-flex flex-column flex-grow-1">
-                    <p class="metric-description mb-2">Import a CSV or text export to update balances and work out this month's payments. PDFs can't be read here.</p>
-                    <p class="mb-3"><span class="format-chip">Name, Phone, Total Owed, Past Due, Paid This Month</span></p>
+                    <p class="metric-description mb-2">Upload GreekBill's Member Roster billing view as a PDF or CSV. You see every difference and choose what to change before anything is saved.</p>
+                    <p class="mb-3"><span class="format-chip">PDF, or CSV with Name, Phone, Total Owed, Past Due</span></p>
                     <form th:action="@{/upload-csv}" method="post" enctype="multipart/form-data" class="mt-auto d-grid gap-2">
-                        <input type="file" name="file" accept=".csv,.txt" class="form-control" aria-label="GreekBill CSV file" required>
-                        <button type="submit" class="btn btn-fintech-primary" data-loading-label="Importing…">Upload &amp; reconcile</button>
+                        <input type="file" name="file" accept=".pdf,.csv,.txt" class="form-control" aria-label="GreekBill PDF or CSV file" required>
+                        <button type="submit" class="btn btn-fintech-primary" data-loading-label="Reading…">Upload &amp; review</button>
                     </form>
                     <form th:if="${lastImport != null}" th:action="@{/activity/{id}/undo(id=${lastImport.batchId})}" method="post" id="undoImportForm"
                           th:attr="data-summary=${lastImport.summary},data-effect=${lastImport.undoEffect}"

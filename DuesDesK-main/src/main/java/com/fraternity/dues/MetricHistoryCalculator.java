@@ -49,6 +49,8 @@ public final class MetricHistoryCalculator {
         double owedNow;
         double pastDueNow;
         final List<Payment> payments = new ArrayList<>();
+        /** Discounts and corrections: they lower the balance and settle charges, but no money came in. */
+        final List<Payment> credits = new ArrayList<>();
         final List<Charge> charges = new ArrayList<>();
         LocalDate first;
         LocalDate last;
@@ -122,15 +124,20 @@ public final class MetricHistoryCalculator {
                     if (YearMonth.from(payment.date()).equals(month)) paidThisMonth += payment.amount();
                 }
             }
+            double creditedTo = 0, creditedAfter = 0;
+            for (Payment credit : ledger.credits) {
+                if (credit.date().isAfter(day)) creditedAfter += credit.amount();
+                else creditedTo += credit.amount();
+            }
             double chargedAfter = ledger.charges.stream().filter(c -> c.issued().isAfter(day)).mapToDouble(Charge::amount).sum();
-            double owedOn = Math.max(0, ledger.owedNow + paidAfter - chargedAfter);
+            double owedOn = Math.max(0, ledger.owedNow + paidAfter + creditedAfter - chargedAfter);
 
             double pastDueOn;
             if (ledger.charges.isEmpty()) {
                 // No charges to age: keep the saved past-due balance, reduced as later payments are added back.
-                pastDueOn = ledger.pastDueNow + paidAfter;
+                pastDueOn = ledger.pastDueNow + paidAfter + creditedAfter;
             } else {
-                double unapplied = paidTo;
+                double unapplied = paidTo + creditedTo;
                 pastDueOn = 0;
                 for (Charge charge : ledger.charges) {
                     if (charge.issued().isAfter(day)) continue;
@@ -149,12 +156,22 @@ public final class MetricHistoryCalculator {
     private static Ledger ledgerOf(Member member, boolean archived) {
         Ledger ledger = new Ledger();
         ledger.archived = archived;
-        ledger.owedNow = member.getTotalOwed();
+        ledger.owedNow = member.getTotalOwed() - member.getCreditBalance();
         ledger.pastDueNow = member.getPastDueBalance();
         if (member.getPaymentHistory() != null) {
             for (PaymentRecord payment : member.getPaymentHistory()) {
                 LocalDate date = parse(payment.getDate());
                 if (date != null) ledger.payments.add(new Payment(date, payment.getAmount()));
+            }
+        }
+        // Marked paid without a payment: only the month is known.
+        if (member.getPaidUnlistedMonth() != null) {
+            ledger.payments.add(new Payment(YearMonth.parse(member.getPaidUnlistedMonth()).atDay(1), member.getPaidUnlisted()));
+        }
+        if (member.getCredits() != null) {
+            for (MemberCredit credit : member.getCredits()) {
+                LocalDate date = parse(credit.getDate());
+                if (date != null) ledger.credits.add(new Payment(date, credit.getAmount()));
             }
         }
         if (member.getCharges() != null) {

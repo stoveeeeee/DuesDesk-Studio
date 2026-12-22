@@ -44,7 +44,7 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/calendar/bills/[^/]+/pay", "Pay bill");
         source("/calendar/bills/[^/]+/skip", "Skip bill");
         source("/calendar/bills/[^/]+/delete", "Delete bill");
-        source("/upload-csv", Store.GREEKBILL_IMPORT);
+        source("/upload-csv/[^/]+/apply", Store.GREEKBILL_IMPORT);
         source("/numbers/flow/upload-venmo", "Venmo CSV import");
         source("/numbers/flow/upload-bank", "Bank CSV import");
         source("/import-data", "Restore backup");

@@ -85,12 +85,16 @@
             <div class="col-12 col-md-4">
                 <div class="metric-card cash-card">
                     <div class="metric-head">
-                        <h4>Overall cash available</h4>
+                        <h4>Cash on hand</h4>
                         <span class="kpi-icon" aria-hidden="true"><i class="bi bi-wallet2"></i></span>
                     </div>
                     <div class="metric-value mb-2" th:classappend="${financialSnapshot.overallCash < 0} ? 'text-danger'"
                          th:text="(${financialSnapshot.overallCash < 0} ? '-$' : '$') + ${#numbers.formatDecimal(financialSnapshot.overallCash < 0 ? -financialSnapshot.overallCash : financialSnapshot.overallCash, 1, 'COMMA', 2, 'POINT')}"></div>
-                    <p class="metric-description mb-0">Opening cash + recorded inflows − recorded outflows.</p>
+                    <p class="metric-description mb-0">Opening cash + money in − money out, the same total as Cash Flow for all time.</p>
+                    <p class="small text-muted mt-2 mb-0" th:if="${financialSnapshot.duesMissingFromCash >= 0.005}">
+                        Not included: <strong>$<span th:text="${#numbers.formatDecimal(financialSnapshot.duesMissingFromCash, 1, 'COMMA', 2, 'POINT')}"></span></strong>
+                        of dues marked paid before DuesDesk kept a payment for them. If that money is in the account, add it to
+                        <a href="/settings">opening cash</a>.</p>
                 </div>
             </div>
             <div class="col-12 col-md-4">
@@ -101,12 +105,13 @@
                     </div>
                     <div class="metric-value mb-2" th:classappend="${financialSnapshot.spendableCash < 0} ? 'text-danger' : 'text-success'"
                          th:text="(${financialSnapshot.spendableCash < 0} ? '-$' : '$') + ${#numbers.formatDecimal(financialSnapshot.spendableCash < 0 ? -financialSnapshot.spendableCash : financialSnapshot.spendableCash, 1, 'COMMA', 2, 'POINT')}"></div>
-                    <p class="metric-description">Overall cash − scheduled fees − remaining IHQ bill.</p>
+                    <p class="metric-description">Cash on hand − scheduled fees − cash set aside for the IHQ bill.</p>
                     <div class="small text-muted">
                         <div>Scheduled fees: <strong>$<span th:text="${#numbers.formatDecimal(financialSnapshot.scheduledFees, 1, 'COMMA', 2, 'POINT')}"></span></strong>
                             (upcoming bills $<span th:text="${#numbers.formatDecimal(financialSnapshot.upcomingBillFees, 1, 'COMMA', 2, 'POINT')}"></span>
                             + recurring bills $<span th:text="${#numbers.formatDecimal(financialSnapshot.recurringBillFees, 1, 'COMMA', 2, 'POINT')}"></span>)</div>
-                        <div>IHQ remaining: <strong>$<span th:text="${#numbers.formatDecimal(financialSnapshot.ihqRemaining, 1, 'COMMA', 2, 'POINT')}"></span></strong></div>
+                        <div>Set aside for IHQ: <strong>$<span th:text="${#numbers.formatDecimal(financialSnapshot.ihqReserved, 1, 'COMMA', 2, 'POINT')}"></span></strong></div>
+                        <div th:if="${financialSnapshot.ihqReserved > 0}">Stays set aside until you record the payment under National / headquarters fees.</div>
                         <div th:if="${financialSnapshot.spendableCash < 0}" class="text-danger fw-semibold mt-1">Scheduled obligations exceed recorded cash.</div>
                     </div>
                 </div>

@@ -34,7 +34,7 @@ class FeatureTest {
                  {"id":"m2","name":"Grant Hayes","phoneNumber":"555","totalOwed":0,"pastDueBalance":0,"paidThisMonth":900,"status":"Paid in Full","lastTextedDate":"Never","muteReminders":false,
                   "paymentHistory":[{"date":"2026-10-01","amount":900,"description":"Dues","idempotencyKey":"k1"}]},
                  {"id":"m3","name":"Cole Henderson","phoneNumber":"555","totalOwed":600,"pastDueBalance":200,"paidThisMonth":250,"status":"Delinquent","lastTextedDate":"Never","muteReminders":false}],
-                 "settings":{"ihqBillAmount":1000}}""");
+                 "settings":{"ihqBillAmount":2000}}""".replace("2026-10-01", LocalDate.now().toString()));
         Store store = new Store();
         ReflectionTestUtils.setField(store, "DATA_FILE", file.toString());
         ReflectionTestUtils.setField(store, "smsDailyCap", 100);
@@ -49,7 +49,7 @@ class FeatureTest {
         assertTrue(summary.contains("Outstanding balance: $1,450.00 across 2 members"));
         assertTrue(summary.contains("Past due: $450.00 from 2 members"));
         assertTrue(summary.contains("Collection rate: 47.3%"));
-        assertTrue(summary.contains("IHQ bill: $900.00 of $1,000.00 paid (90.0%)"));
+        assertTrue(summary.contains("IHQ bill: $1,300.00 of $2,000.00 paid (65.0%)"));
         assertTrue(summary.indexOf("- Marcus Vance: $250.00") < summary.indexOf("- Cole Henderson: $200.00"));
     }
 
@@ -104,7 +104,7 @@ class FeatureTest {
 
     /** Two dues payments (Oct + Sep), a manual outflow, and a month-only bank import. */
     private static Store store() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("m1", "Jordan Hayes", "555", 0, 0, 0, "Paid in Full", "Never", false);
         member.setPaymentHistory(List.of(
                 new PaymentRecord("2026-10-03", 120, "October dues"),

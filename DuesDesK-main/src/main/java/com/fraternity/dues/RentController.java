@@ -67,7 +67,7 @@ public class RentController {
     }
 
     private boolean invalid(String name, String phone, String room, double rent, double balance, double paid) {
-        return name.isBlank() || name.length() > 120 || phone.isBlank() || phone.length() > 40 || room.length() > 60
+        return name.isBlank() || name.length() > 120 || phone.length() > 40 || room.length() > 60
                 || !Double.isFinite(rent) || !Double.isFinite(balance) || !Double.isFinite(paid)
                 || rent < 0 || balance < 0 || paid < 0;
     }
@@ -135,37 +135,57 @@ public class RentController {
         }
         synchronized (store) {
             store.findResidentById(id).ifPresentOrElse(resident -> {
-                if (!LINK_KEEP.equals(link)) resident.setLinkedMemberId(link);
-                if (email != null) resident.setEmail(email.trim());
-                resident.setName(name.trim());
-                resident.setPhoneNumber(phoneNumber.trim());
-                resident.setRoom(room.trim());
-                resident.setMonthlyRent(monthlyRent);
-                resident.setBalanceDue(balanceDue);
-                resident.setPaidThisMonth(paidThisMonth);
-                if (!resident.isLinkDecided()) store.autoLinkResidents();
-                store.save();
+                double paid = resident.getPaidThisMonth();
+                double unlisted = java.time.YearMonth.now().toString().equals(resident.getPaidUnlistedMonth()) ? resident.getPaidUnlisted() : 0;
+                if (paidThisMonth < paid - unlisted - Money.HALF_CENT) {
+                    redirect.addFlashAttribute("toast", String.format(java.util.Locale.US,
+                            "Nothing was saved. %s has $%,.2f in rent payments recorded this month, so paid this month can't be lower than that.",
+                            resident.getName(), paid - unlisted));
+                    return;
+                }
+                store.change(resident, () -> {
+                    if (!LINK_KEEP.equals(link)) resident.setLinkedMemberId(link);
+                    if (email != null) resident.setEmail(email.trim());
+                    resident.setName(name.trim());
+                    resident.setPhoneNumber(phoneNumber.trim());
+                    resident.setRoom(room.trim());
+                    resident.setMonthlyRent(monthlyRent);
+                    resident.setBalanceDue(balanceDue);
+                    if (Money.positive(balanceDue)) resident.setCreditBalance(0);
+                    if (Math.abs(paidThisMonth - paid) >= Money.HALF_CENT) {
+                        // Typed in rather than recorded, so there is no payment (and no cash) behind the difference.
+                        resident.setPaidUnlisted(unlisted + paidThisMonth - paid);
+                        resident.setPaidUnlistedMonth(java.time.YearMonth.now().toString());
+                    }
+                    if (!resident.isLinkDecided()) store.autoLinkResidents();
+                });
                 redirect.addFlashAttribute("toast", "Updated " + resident.getName() + ".");
             }, () -> redirect.addFlashAttribute("toast", "Resident not found."));
         }
         return "redirect:/rent";
     }
 
+    /** {@code date} is today when left out. {@code inCash} also adds the money to Cash Flow. */
     @PostMapping("/rent/residents/{id}/payment")
     public synchronized String recordRentPayment(@PathVariable String id, @RequestParam double amount,
+                                                 @RequestParam(defaultValue = "") String date,
+                                                 @RequestParam(defaultValue = "false") boolean inCash,
                                                  RedirectAttributes redirect) {
-        if (!Double.isFinite(amount) || amount <= 0) {
-            redirect.addFlashAttribute("toast", "Enter a payment amount greater than zero.");
+        java.time.LocalDate paidOn = java.time.LocalDate.now();
+        try {
+            if (!date.isBlank()) paidOn = java.time.LocalDate.parse(date);
+        } catch (java.time.format.DateTimeParseException e) {
+            paidOn = null;
+        }
+        if (!Double.isFinite(amount) || amount <= 0 || paidOn == null || paidOn.isAfter(java.time.LocalDate.now())) {
+            redirect.addFlashAttribute("toast", "Enter a payment amount greater than zero, and a date no later than today.");
             return "redirect:/rent";
         }
-        synchronized (store) {
-            store.findResidentById(id).ifPresentOrElse(resident -> {
-                resident.setBalanceDue(Math.max(0, resident.getBalanceDue() - amount));
-                resident.setPaidThisMonth(resident.getPaidThisMonth() + amount);
-                store.save();
-                redirect.addFlashAttribute("toast", String.format("Recorded $%,.2f rent from %s.", amount, resident.getName()));
-            }, () -> redirect.addFlashAttribute("toast", "Resident not found."));
-        }
+        boolean recorded = store.recordRentPayment(id, amount, paidOn, inCash);
+        redirect.addFlashAttribute("toast", !recorded ? "Resident not found." : store.findResidentById(id)
+                .map(resident -> String.format(java.util.Locale.US, "Recorded $%,.2f rent from %s.", amount, resident.getName())
+                        + (Money.positive(resident.getCreditBalance()) ? String.format(java.util.Locale.US, " They now have $%,.2f in credit.", resident.getCreditBalance()) : ""))
+                .orElse("Recorded."));
         return "redirect:/rent";
     }
 
@@ -214,8 +234,7 @@ public class RentController {
     public synchronized String toggleMute(@PathVariable String id, RedirectAttributes redirect) {
         synchronized (store) {
             store.findResidentById(id).ifPresent(resident -> {
-                resident.setMuteReminders(!resident.isMuteReminders());
-                store.save();
+                store.change(resident, () -> resident.setMuteReminders(!resident.isMuteReminders()));
                 redirect.addFlashAttribute("toast", (resident.isMuteReminders() ? "Muted " : "Unmuted ")
                         + "texts for " + resident.getName());
             });
@@ -259,8 +278,7 @@ public class RentController {
             return "redirect:/rent#rentCommunications";
         }
         synchronized (store) {
-            store.getSettings().setRentSmsTemplate(rentSmsTemplate);
-            store.save();
+            store.change(store.getSettings(), () -> store.getSettings().setRentSmsTemplate(rentSmsTemplate));
         }
         redirect.addFlashAttribute("toast", "Rent reminder template saved!");
         return "redirect:/rent#rentCommunications";

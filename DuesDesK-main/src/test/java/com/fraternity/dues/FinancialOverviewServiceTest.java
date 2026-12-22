@@ -44,7 +44,7 @@ class FinancialOverviewServiceTest {
         settings.setIhqStartDate("2026-01-01");
         RecurringBill recurring = new RecurringBill("bill", "Venue", 200, "MONTHLY", "2026-11-01", "",
                 "Venue & rentals", "", "MANUAL", List.of(), "2026-10-01");
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of(active));
         when(store.getArchivedMembers()).thenReturn(List.of(archived));
         when(store.getSettings()).thenReturn(settings);
@@ -60,8 +60,9 @@ class FinancialOverviewServiceTest {
         assertEquals(150, snapshot.upcomingBillFees(), 0.001);
         assertEquals(200, snapshot.recurringBillFees(), 0.001);
         assertEquals(350, snapshot.scheduledFees(), 0.001);
-        assertEquals(200, snapshot.ihqRemaining(), 0.001);
-        assertEquals(885, snapshot.spendableCash(), 0.001);
+        // The dues that cover the IHQ bill are still in the account, so all of it stays set aside until it is sent.
+        assertEquals(500, snapshot.ihqReserved(), 0.001);
+        assertEquals(585, snapshot.spendableCash(), 0.001);
         assertEquals(125, snapshot.scheduledDuesNextWeek(), 0.001);
         assertEquals(TODAY, snapshot.asOf());
         assertEquals(TODAY.plusDays(7), snapshot.scheduledDuesThrough());
@@ -72,7 +73,7 @@ class FinancialOverviewServiceTest {
     void invalidUpcomingBillsFailInsteadOfShowingAMisleadingBalance() {
         AppSettings settings = new AppSettings();
         settings.setUpcomingBills("not a valid bill");
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getMembers()).thenReturn(List.of());
         when(store.getArchivedMembers()).thenReturn(List.of());
         when(store.getFlowEntries()).thenReturn(List.of());

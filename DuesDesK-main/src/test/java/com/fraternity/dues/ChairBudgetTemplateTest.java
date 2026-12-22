@@ -33,7 +33,7 @@ class ChairBudgetTemplateTest {
         rush.setAccentColor("#2563EB");
         ChairBudget service = new ChairBudget("b1", "Community Service", 300);
         service.setAccentColor("#0F766E");
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         when(store.getChairBudgets()).thenReturn(List.of(rush, service));
         when(store.getMembers()).thenReturn(List.of());
         ExtendedModelMap model = new ExtendedModelMap();

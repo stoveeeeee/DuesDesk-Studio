@@ -29,7 +29,7 @@ class MemberReviewTemplateTest {
     @Test
     @SuppressWarnings("unchecked")
     void memberReviewOpensTheRosterFullscreenAndKeepsItsHeaderVisible() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member member = new Member("member-1", "Alex Member", "555-000-0000",
                 100, 25, 0, "Delinquent", "Never", false);
         when(store.getMembers()).thenReturn(List.of(member));

@@ -558,7 +558,7 @@
                         <tr th:if="${rosterPages == null and #lists.isEmpty(members)}">
                             <td colspan="7" class="text-center py-5 text-muted">
                                 <i class="bi bi-people fs-3 d-block mb-2"></i>
-                                No chapter members found. <a href="#addMemberDrawer">Add a member</a> to build the roster, or <a href="/upload-docs">import a GreekBill CSV</a>.
+                                No chapter members found. <a href="#addMemberDrawer">Add a member</a> to build the roster, or <a href="/upload-docs">import a GreekBill PDF or CSV</a>.
                             </td>
                         </tr>
                         <tr th:each="gp : ${rosterPages != null ? rosterPages.values() : {}}" th:if="${gp.total == 0}"
@@ -566,7 +566,7 @@
                             <td colspan="7" class="text-center py-5 text-muted">
                                 <i class="bi bi-people fs-3 d-block mb-2"></i>
                                 <th:block th:if="${gp.group != 'Member'}">No one is on the <span th:text="${gp.label}"></span> roster. Change a member's status in their profile to move them here.</th:block>
-                                <th:block th:unless="${gp.group != 'Member'}">No chapter members found. <a href="#addMemberDrawer">Add a member</a> to build the roster, or <a href="/upload-docs">import a GreekBill CSV</a>.</th:block>
+                                <th:block th:unless="${gp.group != 'Member'}">No chapter members found. <a href="#addMemberDrawer">Add a member</a> to build the roster, or <a href="/upload-docs">import a GreekBill PDF or CSV</a>.</th:block>
                             </td>
                         </tr>
                         </tbody>

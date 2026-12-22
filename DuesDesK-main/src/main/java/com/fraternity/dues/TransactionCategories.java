@@ -7,6 +7,13 @@ public final class TransactionCategories {
     /** The one inflow category tied to a roster member: it records a dues payment and updates their balance. */
     public static final String MEMBER_DUES = "Member dues";
 
+    /** The outflow category that pays the IHQ bill. */
+    public static final String HEADQUARTERS = "National / headquarters fees";
+    /** The inflow category a rent payment shows up under in Cash Flow. */
+    public static final String RENT = "Housing & rent income";
+
+    public static final String OTHER_INCOME = "Other income";
+
     public static final List<String> INFLOW = List.of(
             MEMBER_DUES,
             "Initiation & new member fees",
@@ -15,14 +22,14 @@ public final class TransactionCategories {
             "Event & ticket sales",
             "Sponsorships",
             "Merchandise sales",
-            "Housing & rent income",
+            RENT,
             "Grants & university funding",
             "Reimbursements received",
             "Interest & bank income",
-            "Other income");
+            OTHER_INCOME);
 
     public static final List<String> OUTFLOW = List.of(
-            "National / headquarters fees",
+            HEADQUARTERS,
             "Insurance",
             "Events & socials",
             "Food & beverages",

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class SmsServiceTest {
     @Test
     void reminderPreviewIncludesConfiguredDueDateAndSkipsMutedMembers() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         AppSettings settings = new AppSettings();
         settings.setReminderDaysBeforeDue(3);
         settings.setReminderDaysAfterDue(1);
@@ -39,7 +39,7 @@ class SmsServiceTest {
 
     @Test
     void statusBulkTextIncludesOnlyUnmutedMembersWithExactStatus() {
-        Store store = mock(Store.class);
+        Store store = StoreMock.create();
         Member delinquent = new Member("member-1", "Alex Member", "555-000-0000",
                 100, 50, 0, "Delinquent", "Never", false);
         Member paid = new Member("member-2", "Sam Member", "555-000-0001",
