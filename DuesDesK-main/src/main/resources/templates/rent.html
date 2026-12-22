@@ -122,7 +122,7 @@
                                 <div class="col-12 col-md-3"><label class="form-label-fintech">Full Name</label>
                                     <input type="text" name="name" class="form-control form-control-sm" required></div>
                                 <div class="col-6 col-md-2"><label class="form-label-fintech">Phone</label>
-                                    <input type="text" name="phoneNumber" class="form-control form-control-sm" required></div>
+                                    <input type="text" name="phoneNumber" class="form-control form-control-sm" placeholder="Optional"></div>
                                 <div class="col-12 col-md-3"><label class="form-label-fintech">Email (optional)</label>
                                     <input type="email" name="email" maxlength="200" class="form-control form-control-sm" placeholder="for email reminders"></div>
                                 <div class="col-6 col-md-1"><label class="form-label-fintech">Room</label>
@@ -203,7 +203,7 @@
                             </td>
                             <td><span class="room-chip" th:if="${r.room != null and !#strings.isEmpty(r.room)}" th:text="${r.room}"></span><span class="text-muted" th:unless="${r.room != null and !#strings.isEmpty(r.room)}">—</span></td>
                             <td class="text-end tabular-nums fw-bold text-dark" th:attr="data-sort-value=${r.monthlyRent}">$<span th:text="${#numbers.formatDecimal(r.monthlyRent, 1, 'COMMA', 2, 'POINT')}">0.00</span></td>
-                            <td class="text-end tabular-nums" th:classappend="${r.balanceDue > 0} ? 'text-danger fw-bold' : 'text-muted'" th:attr="data-sort-value=${r.balanceDue}">$<span th:text="${#numbers.formatDecimal(r.balanceDue, 1, 'COMMA', 2, 'POINT')}">0.00</span></td>
+                            <td class="text-end tabular-nums" th:classappend="${r.balanceDue > 0} ? 'text-danger fw-bold' : 'text-muted'" th:attr="data-sort-value=${r.balanceDue}">$<span th:text="${#numbers.formatDecimal(r.balanceDue, 1, 'COMMA', 2, 'POINT')}">0.00</span><div class="row-meta tabular-nums" th:if="${r.creditBalance >= 0.005}" th:text="'$' + ${#numbers.formatDecimal(r.creditBalance, 1, 'COMMA', 2, 'POINT')} + ' credit'"></div></td>
                             <td class="text-end tabular-nums text-success fw-medium" th:attr="data-sort-value=${r.paidThisMonth}">$<span th:text="${#numbers.formatDecimal(r.paidThisMonth, 1, 'COMMA', 2, 'POINT')}">0.00</span></td>
                             <td><span class="badge-status" th:classappend="${r.balanceDue > 0} ? 'badge-delinquent' : 'badge-paid'" th:text="${r.status}"></span>
                                 <span class="remind-actions" th:if="${reminderTexts.containsKey(r.id)}" role="group" th:attr="aria-label='Send ' + ${r.name} + ' a reminder'">
@@ -262,7 +262,14 @@
                             <div class="modal-body">
                                 <label class="form-label-fintech">Amount ($)</label>
                                 <input type="number" min="0.01" step="0.01" name="amount" class="form-control" th:value="${r.balanceDue > 0 ? r.balanceDue : r.monthlyRent}" required>
-                                <div class="form-text">Reduces the resident's balance due and adds to this month's paid total.</div>
+                                <div class="form-text">Comes off the balance due. Anything over it is kept as credit.</div>
+                                <label class="form-label-fintech mt-3" th:for="|rentDate-${r.id}|">Date paid</label>
+                                <input type="date" name="date" class="form-control" th:id="|rentDate-${r.id}|" th:value="${#temporals.format(#temporals.createToday(), 'yyyy-MM-dd')}" th:attr="max=${#temporals.format(#temporals.createToday(), 'yyyy-MM-dd')}">
+                                <div class="form-check mt-3">
+                                    <input class="form-check-input" type="checkbox" name="inCash" value="true" checked th:id="|rentCash-${r.id}|">
+                                    <label class="form-check-label" th:for="|rentCash-${r.id}|">Add it to Cash Flow</label>
+                                </div>
+                                <div class="form-text">Untick this if the deposit is already in Cash Flow from a bank or Venmo import, so it isn't counted twice.</div>
                             </div>
                             <div class="modal-footer"><button type="button" class="btn btn-fintech-outline" data-bs-dismiss="modal">Cancel</button>
                                 <button type="submit" class="btn btn-fintech-primary">Record Payment</button></div>
@@ -328,7 +335,7 @@
                                 <div class="col-md-6"><label class="form-label-fintech">Full Name</label>
                                     <input type="text" name="name" class="form-control" th:value="${r.name}" required></div>
                                 <div class="col-md-4"><label class="form-label-fintech">Phone</label>
-                                    <input type="text" name="phoneNumber" class="form-control" th:value="${r.phoneNumber}" required></div>
+                                    <input type="text" name="phoneNumber" class="form-control" th:value="${r.phoneNumber}" placeholder="Optional"></div>
                                 <div class="col-md-6"><label class="form-label-fintech">Email (optional)</label>
                                     <input type="email" name="email" maxlength="200" class="form-control" th:value="${r.email}" placeholder="for email reminders"></div>
                                 <div class="col-md-2"><label class="form-label-fintech">Room</label>

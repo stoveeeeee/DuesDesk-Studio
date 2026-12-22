@@ -37,6 +37,17 @@
     .tq-template summary { cursor:pointer; font-size:12.5px; font-weight:600; color:var(--text-secondary); }
     .tq-tokens { display:flex; flex-wrap:wrap; gap:.35rem; margin:.5rem 0; }
     .tq-tokens button { cursor:pointer; font-family:inherit; }
+    .texts-head { display:flex; align-items:center; gap:.5rem; margin-bottom:.5rem; }
+    .texts-list { display:flex; flex-direction:column; gap:.5rem; max-height:15rem; overflow-y:auto; padding:.6rem; margin:0; list-style:none; background:var(--bg-subtle); border:1px solid var(--border-subtle); }
+    .texts-list li { max-width:88%; align-self:flex-end; display:grid; gap:.15rem; justify-items:end; }
+    .texts-list li.is-reply { align-self:flex-start; justify-items:start; }
+    .texts-body { padding:.45rem .65rem; font-size:12.5px; line-height:1.45; white-space:pre-line; overflow-wrap:anywhere; color:var(--text-primary); background:var(--bg-surface); border:1px solid var(--border-subtle); }
+    .is-reply .texts-body { background:var(--status-success-bg); border-color:var(--status-success-border); }
+    .texts-when { display:flex; align-items:center; gap:.35rem; font-size:11.5px; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+    .texts-when button { border:0; background:none; padding:0 .2rem; font-size:11.5px; color:var(--text-muted); text-decoration:underline; }
+    .texts-reply { display:flex; gap:.5rem; margin-top:.5rem; }
+    .texts-reply .form-control { min-width:0; }
+    .texts-reply .btn { flex:0 0 auto; }
     .tq-note { font-size:12.5px; color:var(--text-muted); }
     .tq-note.is-error { color:var(--status-danger-text); font-weight:600; }
 </style>
@@ -54,6 +65,7 @@
             <div class="tq-meta" id="tqMeta"></div>
             <div class="tq-meta" id="tqTexted"></div>
         </div>
+        <div id="tqTexts" data-texts></div>
         <div id="tqMessageField">
             <label class="form-label-fintech" for="tqMessage" id="tqMessageLabel">Message</label>
             <textarea id="tqMessage" class="form-control" rows="6" maxlength="1600"></textarea>
@@ -94,6 +106,85 @@
     </footer>
 </section>
 <script>
+/* The conversation with one person, shown in the queue and on profiles: duesDeskTexts.show(box, personId). */
+(function () {
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text) node.textContent = text;
+        return node;
+    }
+    function ask(url, options) {
+        return fetch(url, options).then(function (response) { return response.json(); })
+            .catch(function () { return { ok: false, message: 'DuesDesk did not answer. Check that it is still running, then try again.' }; });
+    }
+    function draw(box, id, data) {
+        var typed = box.querySelector('input') ? box.querySelector('input').value : '';
+        box.textContent = '';
+        var head = el('div', 'texts-head');
+        head.append(el('span', 'form-label-fintech mb-0', 'Text history'), el('span', 'badge-status badge-' + data.tone, data.status));
+        box.append(head);
+        if (!data.lines.length) return;
+        var list = el('ul', 'texts-list');
+        list.tabIndex = 0;
+        list.setAttribute('aria-label', 'Text history');
+        data.lines.forEach(function (line) {
+            var item = el('li', line.reply ? 'is-reply' : '');
+            item.append(el('div', 'texts-body', line.body || (line.reply ? 'Replied' : 'Text')));
+            var when = el('div', 'texts-when');
+            when.append(el('span', '', line.how + ' · ' + line.when));
+            var remove = el('button', '', 'Remove');
+            remove.type = 'button';
+            remove.title = 'Take this out of the history';
+            remove.addEventListener('click', function () {
+                if (remove.dataset.sure !== '1') { remove.dataset.sure = '1'; remove.textContent = 'Click again to remove'; return; }
+                change(box, id, '/text-queue/texts/' + encodeURIComponent(line.id) + '/remove?id=' + encodeURIComponent(id), { method: 'POST' });
+            });
+            when.append(remove);
+            item.append(when);
+            list.append(item);
+        });
+        box.append(list);
+        var form = el('form', 'texts-reply');
+        var input = el('input', 'form-control form-control-sm');
+        input.maxLength = 1600;
+        input.value = typed;
+        input.placeholder = 'Paste what they answered (optional)';
+        input.setAttribute('aria-label', 'What they answered');
+        var save = el('button', 'btn btn-fintech-outline btn-sm', 'Mark replied');
+        form.append(input, save);
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            save.disabled = true;
+            change(box, id, '/text-queue/reply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, body: input.value }) }, input)
+                .then(function () { save.disabled = false; });
+        });
+        box.append(form, el('div', 'tq-note mt-1', 'Replies arrive in your own Messages app. DuesDesk can\'t read them, so note them here.'));
+        list.scrollTop = list.scrollHeight;
+    }
+    function change(box, id, url, options, input) {
+        return ask(url, options).then(function (data) {
+            if (!data.ok) { window.duesDeskToast(data.message || 'That could not be saved.'); return; }
+            if (input) input.value = '';
+            if (box.dataset.person === id) draw(box, id, data);
+            document.querySelectorAll('[data-texted-for]').forEach(function (spot) { if (spot.dataset.textedFor === id) { spot.textContent = data.texted; spot.hidden = false; } });
+        });
+    }
+    function show(box, id) {
+        if (box.dataset.person !== id) box.textContent = '';
+        box.dataset.person = id;
+        return ask('/text-queue/texts?id=' + encodeURIComponent(id)).then(function (data) {
+            if (data.ok && box.dataset.person === id) draw(box, id, data);
+        });
+    }
+    window.duesDeskTexts = { show: show };
+    document.addEventListener('show.bs.modal', function (event) {
+        event.target.querySelectorAll('[data-texts-person]').forEach(function (box) { show(box, box.dataset.textsPerson); });
+    });
+    document.addEventListener('duesdesk:texted', function (event) {
+        document.querySelectorAll('[data-person]').forEach(function (box) { if (box.dataset.person === event.detail.id) show(box, event.detail.id); });
+    });
+})();
 (function () {
     function $(id) { return document.getElementById(id); }
     var drawer = $('textQueue'), message = $('tqMessage'), template = $('tqTemplateText'), status = $('tqStatus'), next = $('tqNext');
@@ -211,7 +302,7 @@
 
     function render() {
         var total = queue.recipients.length, finished = at >= total;
-        ['tqPerson', 'tqMessageField', 'tqActions'].forEach(function (id) { $(id).hidden = finished; });
+        ['tqPerson', 'tqTexts', 'tqMessageField', 'tqActions'].forEach(function (id) { $(id).hidden = finished; });
         $('tqTemplate').hidden = finished || queue.recipients[at].message !== null;
         $('tqBack').hidden = total < 2;
         $('tqBack').disabled = at === 0;
@@ -231,6 +322,7 @@
         $('tqName').textContent = person.name;
         $('tqMeta').textContent = [person.phone, person.amountDue !== '$0.00' ? person.amountDue : '', person.reason].filter(Boolean).join(' · ');
         $('tqTexted').textContent = /^Texted/.test(person.texted || '') ? person.texted : person.texted && person.texted !== 'Never' ? 'Last texted ' + person.texted : 'Not texted yet';
+        window.duesDeskTexts.show($('tqTexts'), person.id);
         message.value = textFor(at);
         next.textContent = total === 1 ? 'Mark Sent' : at === total - 1 ? 'Mark Sent & Finish' : 'Mark Sent & Next';
         $('tqAuto').hidden = !queue.autoSend;

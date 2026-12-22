@@ -223,6 +223,55 @@ public class TextQueueService {
         return member.getInstallments() == null ? List.of() : member.getInstallments().stream().filter(item -> ids.contains(item.getId())).toList();
     }
 
+    /** "Texted Dec 22 · replied" once they answered the last text; otherwise as {@link #textedLabel(String, String)}. */
+    static String textedLabel(String at, String repliedAt, String fallback) {
+        String label = textedLabel(at, fallback);
+        boolean replied = at != null && !at.isBlank() && repliedAt != null && repliedAt.compareTo(at) >= 0;
+        return replied ? label + " · replied" : label;
+    }
+
+    /** One line of a conversation, ready to show. */
+    public record Line(String id, boolean reply, String body, String when, String how) {}
+
+    /** A conversation, oldest first, with where it stands: "Replied Dec 22", "No reply yet" or "Not texted yet". */
+    public record Conversation(boolean ok, String message, String status, String tone, String texted, List<Line> lines) {}
+
+    public Conversation conversation(String personId) {
+        synchronized (store) {
+            List<TextMessage> texts = store.getTexts(personId);
+            LocalDate today = LocalDate.now();
+            String status = "Not texted yet";
+            String tone = "neutral";
+            if (!texts.isEmpty()) {
+                TextMessage last = texts.getLast();
+                LocalDate day = LocalDateTime.parse(last.at()).toLocalDate();
+                long days = java.time.temporal.ChronoUnit.DAYS.between(day, today);
+                tone = last.reply() ? "paid" : days >= 3 ? "warning" : "neutral";
+                status = last.reply() ? "Replied " + PaymentPlans.shortDate(day, today)
+                        : "No reply yet" + (days < 1 ? "" : days == 1 ? ", 1 day" : ", " + days + " days");
+            }
+            String texted = store.findMemberById(personId).map(Member::getTextedLabel)
+                    .orElseGet(() -> store.findResidentById(personId).map(Resident::getTextedLabel).orElse(""));
+            return new Conversation(true, "", status, tone, texted, texts.stream()
+                    .map(item -> new Line(item.id(), item.reply(), item.body(), item.when(), item.howText())).toList());
+        }
+    }
+
+    /** Notes a reply; the treasurer may leave out what it said. */
+    public Conversation reply(String personId, String body) {
+        String text = body == null ? "" : body.strip();
+        if (text.length() > MAX_MESSAGE) return refused("Keep the reply under 1,600 characters.");
+        if (!store.recordReply(personId, text)) return refused("That person is no longer in DuesDesk.");
+        return conversation(personId);
+    }
+
+    public Conversation removeText(String personId, String messageId) {
+        if (!store.removeText(messageId)) return refused("That text was already removed.");
+        return conversation(personId);
+    }
+
+    private static Conversation refused(String message) { return new Conversation(false, message, "", "", "", List.of()); }
+
     /** "Texted Dec 22" for a saved time, with the year once it is not this one; {@code fallback} when there is none. */
     static String textedLabel(String at, String fallback) {
         if (at == null || at.isBlank()) return fallback;

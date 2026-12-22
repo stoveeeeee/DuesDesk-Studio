@@ -114,4 +114,36 @@ class TextQueueServiceTest {
         assertTrue(service.log(new TextQueueService.Sent("resident", "r1", null, "Hi", "SENT")).ok());
         assertTrue(store.findResidentById("r1").orElseThrow().getLastRemindedAt().startsWith(TODAY.toString()));
     }
+
+    @Test
+    void theConversationShowsWhetherTheyAnswered() {
+        assertEquals("Not texted yet", service.conversation("m1").status());
+        service.log(new TextQueueService.Sent("member", "m1", List.of(), "Dues are late", "SENT"));
+        assertEquals("No reply yet", service.conversation("m1").status());
+        TextQueueService.Conversation answered = service.reply("m1", "  Paying Friday  ");
+        assertTrue(answered.ok());
+        assertTrue(answered.status().startsWith("Replied "), answered.status());
+        assertTrue(answered.texted().endsWith("· replied"), answered.texted());
+
+        open();
+        assertEquals(List.of("Dues are late", "Paying Friday"), service.conversation("m1").lines().stream().map(TextQueueService.Line::body).toList());
+        assertEquals("Sent by you", service.conversation("m1").lines().getFirst().how());
+        assertTrue(service.conversation("m2").lines().isEmpty(), "each person has their own");
+        assertTrue(service.reply("m2", "").ok(), "a reply can be noted without what it said");
+        assertFalse(service.reply("gone", "Hi").ok());
+        assertFalse(service.reply("m1", "x".repeat(1601)).ok());
+
+        for (TextQueueService.Line line : service.conversation("m1").lines()) assertTrue(service.removeText("m1", line.id()).ok());
+        assertEquals("Not texted yet", service.conversation("m1").status());
+        assertEquals("Never", store.findMemberById("m1").orElseThrow().getTextedLabel(), "a text that never went out leaves no trace");
+        assertFalse(service.removeText("m1", "gone").ok());
+    }
+
+    @Test
+    void aLongConversationKeepsTheNewestTexts() {
+        for (int i = 0; i < 205; i++) store.addText(new TextMessage("t" + i, "m1", TODAY.atTime(1, 0).plusSeconds(i).toString(), false, "Text " + i, "SENT BY HAND"));
+        assertEquals(200, store.getTexts("m1").size());
+        assertEquals("Text 204", store.getTexts("m1").getLast().body());
+        assertEquals("Text 5", store.getTexts("m1").getFirst().body());
+    }
 }

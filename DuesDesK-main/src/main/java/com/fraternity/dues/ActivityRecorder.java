@@ -69,16 +69,16 @@ final class ActivityRecorder {
         memberChildren.put("credits", credit);
         memberChildren.put("reminderLog", step);
         Kind member = new Kind("Member", "Members", "id", text("name"), memberChildren,
-                Set.of("status", "lastTextedDate", "lastRemindedAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth"), MEMBER_BALANCE, node -> null);
+                Set.of("status", "lastTextedDate", "lastRemindedAt", "lastReplyAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth"), MEMBER_BALANCE, node -> null);
         Kind archived = new Kind("Archived member", "Members", "id", text("name"), Map.of(),
-                Set.of("status", "lastTextedDate", "lastRemindedAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth", "charges", "paymentHistory", "installments", "paymentPlan", "credits", "reminderLog"),
+                Set.of("status", "lastTextedDate", "lastRemindedAt", "lastReplyAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth", "charges", "paymentHistory", "installments", "paymentPlan", "credits", "reminderLog"),
                 MEMBER_BALANCE, node -> null);
         Kind rentCharge = new Kind("Rent charge", "Rent", "id", text("description"), Map.of(), Set.of(),
                 Set.of("amount", "pastDueAmount", "paidAmount"), number("amount"));
         Kind rentPayment = new Kind("Rent payment", "Rent", "id", node -> "Rent payment", Map.of(), Set.of("inCash"),
                 Set.of("amount"), number("amount"));
         Kind resident = new Kind("Resident", "Rent", "id", text("name"), Map.of("charges", rentCharge, "payments", rentPayment),
-                Set.of("lastTextedDate", "lastRemindedAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth"), Set.of("monthlyRent", "balanceDue", "creditBalance"), node -> null);
+                Set.of("lastTextedDate", "lastRemindedAt", "lastReplyAt", "paidThisMonth", "paidUnlisted", "paidUnlistedMonth"), Set.of("monthlyRent", "balanceDue", "creditBalance"), node -> null);
         Kind flow = new Kind("Cash flow entry", "Cash flow", "id",
                 node -> firstNonBlank(text(node, "description"), text(node, "counterparty")), Map.of(), Set.of(),
                 Set.of("amount"), number("amount"));

@@ -49,6 +49,7 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/numbers/flow/upload-bank", "Bank CSV import");
         source("/import-data", "Restore backup");
         source("/reconciliation/[^/]+/confirm", "Match deposit to member");
+        source("/reconciliation/[^/]+/other-income", "Keep deposit as other income");
         source("/reconciliation/[^/]+/ignore", "Dismiss deposit");
         source("/venmo/unmatched/[^/]+/assign", "Match Venmo email payment");
         source("/venmo/unmatched/[^/]+/dismiss", "Dismiss Venmo email payment");
@@ -81,7 +82,7 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/reminders/run", "Run reminder sequence");
         source("/settings/reminders/send", "Send reminders");
         source("/send-text/[^/]+", "Text member");
-        source("/text-queue(/log|/send)?", "Text member");
+        source("/text-queue(/log|/send|/reply|/texts/[^/]+/remove)?", "Text member");
         source("/text-queue/template", "Text queue message");
         source("/send-bulk", "Text members");
         source("/send-status-text", "Text members by status");

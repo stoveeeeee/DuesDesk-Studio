@@ -93,6 +93,8 @@ public class Store {
         /** True once "paid this month" comes from dated payments (1.2). Older files hold a running number instead. */
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
         public boolean paidMonthsDated;
+        /** Text conversations, oldest first (1.2). Null in a file from before, whose message log is then carried over. */
+        public List<TextMessage> textHistory;
     }
 
     public record MetricSnapshot(String date, Map<String, Double> values) {}
@@ -139,6 +141,7 @@ public class Store {
 
         ensureNotNull();
         datePaidMonths();
+        startTextHistory();
         normalizeMembers();
         // At startup a damaged receipt is skipped, not fatal: it must never stop the app from opening.
         restoreReceiptFilesFromData(false);
@@ -205,6 +208,112 @@ public class Store {
         for (Resident resident : data.residents) Finances.adoptPaidThisMonth(resident, savedIn);
         data.paidMonthsDated = true;
         settlePaidMonths();
+    }
+
+    private static final int TEXTS_PER_PERSON = 200;
+
+    /**
+     * Gives data saved before 1.2 its text conversations, from what the message log still holds, and drops the
+     * conversations of people who were deleted too long ago to be brought back.
+     */
+    private void startTextHistory() {
+        if (data.textHistory == null) {
+            data.textHistory = new ArrayList<>();
+            for (SmsLog entry : data.smsLogs.reversed()) {
+                LocalDate day = Finances.day(entry.getDate());
+                if (day == null || entry.getMessage() == null || List.of("SIMULATED", "FAILED").contains(Objects.toString(entry.getDeliveryMode(), ""))) continue;
+                List<String> people = java.util.stream.Stream.concat(
+                        getMembersIncludingArchived().stream().filter(item -> sentTo(entry, item.getName(), item.getPhoneNumber())).map(Member::getId),
+                        data.residents.stream().filter(item -> sentTo(entry, item.getName(), item.getPhoneNumber())).map(Resident::getId)).toList();
+                if (people.size() != 1) continue;
+                java.time.LocalTime time = java.time.LocalTime.NOON;
+                try {
+                    String shown = entry.getTimestamp();
+                    time = java.time.LocalTime.parse(shown.substring(shown.lastIndexOf(", ") + 2), java.time.format.DateTimeFormatter.ofPattern("hh:mm a", Locale.US));
+                } catch (RuntimeException e) {
+                    // An old log line without a readable time keeps its day.
+                }
+                data.textHistory.add(new TextMessage(UUID.randomUUID().toString(), people.getFirst(), day.atTime(time).toString(), false, entry.getMessage(), entry.getDeliveryMode()));
+            }
+        }
+        Set<String> known = new HashSet<>();
+        getMembersIncludingArchived().forEach(item -> known.add(item.getId()));
+        data.residents.forEach(item -> known.add(item.getId()));
+        String old = LocalDate.now().minusDays(UNDO_WINDOW_DAYS).toString();
+        data.textHistory.removeIf(item -> item == null || !known.contains(item.personId()) && Objects.toString(item.at(), "").compareTo(old) < 0);
+    }
+
+    private static boolean sentTo(SmsLog entry, String name, String phone) {
+        return Objects.equals(entry.getMemberName(), name) && Objects.equals(entry.getPhoneNumber(), phone);
+    }
+
+    /** Everything texted to and noted from one person, oldest first. */
+    public synchronized List<TextMessage> getTexts(String personId) {
+        ensureNotNull();
+        if (data.textHistory == null) startTextHistory();
+        return data.textHistory.stream().filter(item -> item.personId().equals(personId)).toList();
+    }
+
+    /** Adds to a conversation without saving; the caller saves with the rest of its change. */
+    void addText(TextMessage message) {
+        ensureNotNull();
+        List<TextMessage> earlier = getTexts(message.personId());
+        if (earlier.size() >= TEXTS_PER_PERSON) data.textHistory.remove(earlier.getFirst());
+        data.textHistory.add(message);
+    }
+
+    /** Notes that someone texted back; {@code body} may be empty. */
+    public synchronized boolean recordReply(String personId, String body) {
+        ensureNotNull();
+        Object person = person(personId);
+        if (person == null) return false;
+        String now = java.time.LocalDateTime.now().withNano(0).toString();
+        return changeTexts(person, () -> addText(new TextMessage(UUID.randomUUID().toString(), personId, now, true, body, "")));
+    }
+
+    /** Takes one line out of a conversation, such as a text that was opened but never sent. */
+    public synchronized boolean removeText(String messageId) {
+        ensureNotNull();
+        TextMessage message = data.textHistory.stream().filter(item -> item.id().equals(messageId)).findFirst().orElse(null);
+        if (message == null) return false;
+        Object person = person(message.personId());
+        return changeTexts(person, () -> {
+            data.textHistory.remove(message);
+            if (message.reply() || person == null) return;
+            // The last text is the one before it, if this was the one "Texted" stands for.
+            String last = getTexts(message.personId()).stream().filter(item -> !item.reply()).map(TextMessage::at).reduce((first, second) -> second).orElse(null);
+            if (person instanceof Member member && message.at().equals(member.getLastRemindedAt())) {
+                member.setLastRemindedAt(last);
+                if (last == null) member.setLastTextedDate("Never");
+            } else if (person instanceof Resident resident && message.at().equals(resident.getLastRemindedAt())) {
+                resident.setLastRemindedAt(last);
+                if (last == null) resident.setLastTextedDate("Never");
+            }
+        });
+    }
+
+    private Object person(String id) {
+        Member member = membersById.get(id);
+        return member != null ? member : findResidentById(id).orElse(null);
+    }
+
+    private boolean changeTexts(Object person, Runnable change) {
+        List<TextMessage> before = new ArrayList<>(data.textHistory);
+        Runnable undo = person == null ? () -> {} : restorer(person);
+        try {
+            change.run();
+            if (person != null) {
+                String last = data.textHistory.stream().filter(item -> item.reply() && item.personId().equals(person instanceof Member member ? member.getId() : ((Resident) person).getId()))
+                        .map(TextMessage::at).reduce((first, second) -> second).orElse(null);
+                if (person instanceof Member member) member.setLastReplyAt(last); else ((Resident) person).setLastReplyAt(last);
+            }
+            save();
+        } catch (IllegalStateException e) {
+            data.textHistory = before;
+            undo.run();
+            throw e;
+        }
+        return true;
     }
 
     /** "Paid this month" is worked out from the payments, so it starts at 0 when a month begins. */
@@ -279,6 +388,8 @@ public class Store {
 
     public synchronized void save() {
         ensureNotNull();
+        settlePaidMonths();
+        List<MetricSnapshot> graphs = new ArrayList<>(data.metricHistory);
         captureMetricSnapshot();
         com.fasterxml.jackson.databind.node.ObjectNode snapshot = null;
         List<ActivityEntry> recorded = List.of();
@@ -315,9 +426,10 @@ public class Store {
         } finally {
             if (written) {
                 if (snapshot != null) activity.reset(snapshot);
-            } else if (!recorded.isEmpty()) {
+            } else {
+                data.metricHistory = graphs;
                 List<ActivityEntry> unsaved = recorded;
-                data.activityLog.removeIf(entry -> unsaved.stream().anyMatch(item -> item == entry));
+                if (!unsaved.isEmpty()) data.activityLog.removeIf(entry -> unsaved.stream().anyMatch(item -> item == entry));
             }
             if (temporary != null) {
                 try {
@@ -2264,6 +2376,8 @@ public class Store {
         data = imported;
         try {
             ensureNotNull();
+            datePaidMonths();
+            startTextHistory();
             normalizeMembers();
             restoreReceiptFilesFromData(true);
             refreshMemberIndex();
@@ -3107,7 +3221,7 @@ public class Store {
         double pool = recordedPayments + outstanding;
         Map<String, Double> values = new LinkedHashMap<>();
         values.put("collection-velocity-run-rate", monthlyInflow / today.getDayOfMonth());
-        values.put("net-collection-rate", pool > 0 ? recordedPayments / pool * 100 : 0);
+        values.put("net-collection-rate", Finances.collectionRate(data.members));
         values.put("delinquency-default-rate", pool > 0 ? pastDue / pool * 100 : 0);
         values.put("average-dues-per-member-adpm",
                 data.members.isEmpty() ? 0 : recordedPayments / data.members.size());
@@ -3236,14 +3350,17 @@ public class Store {
         String shown = member != null ? member.getLastTextedDate() : resident.getLastTextedDate();
         String previous = member != null ? member.getLastRemindedAt() : resident.getLastRemindedAt();
         List<String> installmentTimes = about.stream().map(PaymentInstallment::getLastRemindedAt).toList();
+        List<TextMessage> texts = new ArrayList<>(data.textHistory);
         if (member != null) member.setLastTextedDate(entry.getTimestamp()); else resident.setLastTextedDate(entry.getTimestamp());
         if (at != null) {
             if (member != null) member.setLastRemindedAt(at); else resident.setLastRemindedAt(at);
             about.forEach(item -> item.setLastRemindedAt(at));
+            addText(new TextMessage(UUID.randomUUID().toString(), member != null ? member.getId() : resident.getId(), at, false, entry.getMessage(), entry.getDeliveryMode()));
         }
         try {
             addSmsLog(entry);
         } catch (IllegalStateException e) {
+            data.textHistory = texts;
             data.smsLogs.remove(entry);
             if (member != null) { member.setLastTextedDate(shown); member.setLastRemindedAt(previous); }
             else { resident.setLastTextedDate(shown); resident.setLastRemindedAt(previous); }

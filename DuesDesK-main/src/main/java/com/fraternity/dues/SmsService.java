@@ -224,21 +224,30 @@ public class SmsService {
     }
 
     /** Notes when someone was texted: the display text, and the time ({@code at}), which is null for a simulated text. */
-    private interface Texted { void at(String shown, String at); }
+    private interface Texted {
+        void at(String shown, String at);
+        String personId();
+    }
 
     private static Texted texted(Member member, List<PaymentInstallment> about) {
-        return (shown, at) -> {
-            member.setLastTextedDate(shown);
-            if (at == null) return;
-            member.setLastRemindedAt(at);
-            about.forEach(item -> item.setLastRemindedAt(at));
+        return new Texted() {
+            @Override public void at(String shown, String at) {
+                member.setLastTextedDate(shown);
+                if (at == null) return;
+                member.setLastRemindedAt(at);
+                about.forEach(item -> item.setLastRemindedAt(at));
+            }
+            @Override public String personId() { return member.getId(); }
         };
     }
 
     private static Texted texted(Resident resident) {
-        return (shown, at) -> {
-            resident.setLastTextedDate(shown);
-            if (at != null) resident.setLastRemindedAt(at);
+        return new Texted() {
+            @Override public void at(String shown, String at) {
+                resident.setLastTextedDate(shown);
+                if (at != null) resident.setLastRemindedAt(at);
+            }
+            @Override public String personId() { return resident.getId(); }
         };
     }
 
@@ -257,7 +266,11 @@ public class SmsService {
         SmsProvider.Result sent = provider.sendSms(phoneNumber, body);
         last = sent;
         synchronized (store) {
-            if (sent.ok()) markTexted.at(now, LocalDateTime.now().withNano(0).toString());
+            if (sent.ok()) {
+                String at = LocalDateTime.now().withNano(0).toString();
+                markTexted.at(now, at);
+                store.addText(new TextMessage(java.util.UUID.randomUUID().toString(), markTexted.personId(), at, false, body, provider.name().toUpperCase(java.util.Locale.ROOT) + " LIVE"));
+            }
             store.addSmsLog(sent.ok() ? new SmsLog(now, name, phoneNumber, body, provider.name().toUpperCase(java.util.Locale.ROOT) + " LIVE")
                     : new SmsLog(now, name, phoneNumber, "ERROR: " + sent.message(), "FAILED"));
         }

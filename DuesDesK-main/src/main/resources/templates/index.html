@@ -377,7 +377,7 @@
                                 </div>
                                 <div class="col-12 col-sm-6 col-md-2">
                                     <label class="form-label-fintech">Phone Number</label>
-                                    <input type="text" name="phoneNumber" class="form-control form-control-sm" placeholder="555-019-2834" required>
+                                    <input type="text" name="phoneNumber" class="form-control form-control-sm" placeholder="555-019-2834 (optional)">
                                 </div>
                                 <div class="col-12 col-sm-6 col-md-3">
                                     <label class="form-label-fintech">Email (optional)</label>
@@ -504,6 +504,7 @@
                             </td>
                             <td class="text-end tabular-nums fw-bold text-dark">
                                 $<span th:text="${#numbers.formatDecimal(m.totalOwed, 1, 'COMMA', 2, 'POINT')}">0.00</span>
+                                <div class="row-meta tabular-nums" th:if="${m.creditBalance >= 0.005}" th:text="'$' + ${#numbers.formatDecimal(m.creditBalance, 1, 'COMMA', 2, 'POINT')} + ' credit'"></div>
                             </td>
                             <td class="text-end tabular-nums" th:classappend="${m.pastDueBalance > 0} ? 'text-danger fw-bold' : 'text-muted'">
                                 $<span th:text="${#numbers.formatDecimal(m.pastDueBalance, 1, 'COMMA', 2, 'POINT')}">0.00</span>
@@ -620,6 +621,7 @@
                                         <div class="sub-card p-2 h-100">
                                             <div class="small text-muted">Current balance</div>
                                             <div class="fw-semibold tabular-nums" th:text="'$' + ${#numbers.formatDecimal(m.totalOwed, 1, 'COMMA', 2, 'POINT')}"></div>
+                                            <div class="small text-muted tabular-nums" th:if="${m.creditBalance >= 0.005}" th:text="'$' + ${#numbers.formatDecimal(m.creditBalance, 1, 'COMMA', 2, 'POINT')} + ' credit'"></div>
                                         </div>
                                     </div>
                                     <div class="col-6 col-md-4">
@@ -680,6 +682,7 @@
                                     </div>
                                     <div class="small text-muted mt-2">Vouches expire on the selected date. Automatic clearance uses the configured dues tolerance and eligible payment plans.</div>
                                 </section>
+                                <section class="sub-card p-3 mb-4" aria-label="Text history" th:attr="data-texts-person=${m.id}"></section>
                                 <section class="sub-card p-3 mb-4" aria-label="Reminder history">
                                     <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-2">
                                         <h3 class="section-title mb-0">Reminder history</h3>
@@ -797,7 +800,7 @@
                                                 </div>
                                                 <div class="col-md-6">
                                                     <label class="form-label-fintech">Phone Number</label>
-                                                    <input type="text" name="phoneNumber" class="form-control" th:value="${m.phoneNumber}" required>
+                                                    <input type="text" name="phoneNumber" class="form-control" th:value="${m.phoneNumber}">
                                                 </div>
                                                 <div class="col-md-6">
                                                     <label class="form-label-fintech">Email (optional)</label>
@@ -824,6 +827,7 @@
                                                 <div class="col-md-4">
                                                     <label class="form-label-fintech">Paid This Month ($)</label>
                                                     <input type="number" min="0" step="0.01" name="paidThisMonth" class="form-control" th:value="${m.paidThisMonth}" required>
+                                                    <div class="form-text">Added up from their payments. Raising it records a payment dated today.</div>
                                                 </div>
                                             </div>
                                             <button type="submit" class="btn btn-fintech-primary mt-3"><i class="bi bi-check2 me-1"></i>Save Profile</button>
@@ -1643,7 +1647,7 @@
             if (form.dataset.confirmMember !== undefined) {
                 question = 'Delete ' + form.dataset.confirmMember + ' from the active save?\n\nCurrent balance: $' +
                     Number(form.dataset.balance || 0).toFixed(2) + '\nPast due: $' + Number(form.dataset.pastDue || 0).toFixed(2) +
-                    '\nThis also removes the member account and its payment/charge history.';
+                    '\n\nTheir payments and charges are deleted too, so past totals and cash on hand go down.\nTo keep those, change their status to Inactive or Alumni instead.';
             }
             if (question && !window.confirm(question)) event.preventDefault();
         }, true);

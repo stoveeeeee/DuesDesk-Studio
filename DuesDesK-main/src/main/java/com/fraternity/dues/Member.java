@@ -17,6 +17,9 @@ public class Member {
     /** When this member was last texted for real (ISO date-time), or null. {@code lastTextedDate} is the display text. */
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String lastRemindedAt;
+    /** When they last texted back, as far as the treasurer noted it. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String lastReplyAt;
     private boolean muteReminders;
     private List<PaymentRecord> paymentHistory = new ArrayList<>();
     private List<ChargeRecord> charges = new ArrayList<>();
@@ -108,11 +111,13 @@ public class Member {
     public void setStatus(String status) { this.status = status; }
     public String getLastTextedDate() { return lastTextedDate; }
     public void setLastTextedDate(String lastTextedDate) { this.lastTextedDate = lastTextedDate; }
+    public String getLastReplyAt() { return lastReplyAt; }
+    public void setLastReplyAt(String lastReplyAt) { this.lastReplyAt = lastReplyAt; }
     public String getLastRemindedAt() { return lastRemindedAt; }
     public void setLastRemindedAt(String lastRemindedAt) { this.lastRemindedAt = lastRemindedAt; }
     /** "Texted Dec 22", or the older display text ("Never", "Oct 20, 10:08 AM") when nothing newer is saved. */
     @com.fasterxml.jackson.annotation.JsonIgnore
-    public String getTextedLabel() { return TextQueueService.textedLabel(lastRemindedAt, lastTextedDate); }
+    public String getTextedLabel() { return TextQueueService.textedLabel(lastRemindedAt, lastReplyAt, lastTextedDate); }
     public boolean isMuteReminders() { return muteReminders; }
     public void setMuteReminders(boolean muteReminders) { this.muteReminders = muteReminders; }
     public List<PaymentRecord> getPaymentHistory() { return paymentHistory; }
