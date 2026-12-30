@@ -237,7 +237,8 @@ public class UpdateService {
 
     /** Called while the desktop app closes. Hands a finished download to a helper that waits for this process to end. */
     public void installOnClose() {
-        if (!status.isReady()) return;
+        // A newer download replaces an older one, and may not have finished.
+        if (!status.isReady() || !Files.exists(installer)) return;
         try {
             Files.writeString(attemptsFile(), status.version() + " " + (attempts(status.version()) + 1));
             List<String> command = command(ProcessHandle.current().pid());
