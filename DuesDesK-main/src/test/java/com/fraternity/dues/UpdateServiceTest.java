@@ -26,6 +26,7 @@ class UpdateServiceTest {
     private String root;
     private String release;
     private final AtomicInteger downloads = new AtomicInteger();
+    private volatile java.util.concurrent.CountDownLatch hold;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -38,7 +39,11 @@ class UpdateServiceTest {
         server.createContext("/file", exchange -> {
             downloads.incrementAndGet();
             exchange.sendResponseHeaders(200, 0);
-            try (var out = exchange.getResponseBody()) { out.write(INSTALLER); }
+            try (var out = exchange.getResponseBody()) {
+                out.write(INSTALLER);
+                out.flush();
+                if (hold != null) hold.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         });
         server.start();
         Files.createDirectories(home.resolve("DuesDesk"));
@@ -51,16 +56,23 @@ class UpdateServiceTest {
     private static String sha(byte[] bytes) throws Exception { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
     private static String release(String version, String name, String url, String sha) {
         return """
-                {"tag_name":"v%s","assets":[{"name":"%s","browser_download_url":"%s","digest":"sha256:%s"}]}""".formatted(version, name, url, sha);
+                {"tag_name":"v%s","assets":[{"name":"%s","browser_download_url":"%s","digest":"sha256:%s","size":26}]}""".formatted(version, name, url, sha);
     }
     private Path folder() { return home.resolve("DuesDesk Data").resolve("updates"); }
+    private final List<List<String>> launched = new java.util.ArrayList<>();
+    private boolean blocked;
     private UpdateService windows(String version, Path program) {
-        return new UpdateService(version, root + "/latest", program.toString(), AppPaths.Os.WINDOWS, "amd64", folder());
+        return new UpdateService(version, root + "/latest", program.toString(), AppPaths.Os.WINDOWS, "amd64", folder()) {
+            @Override void launch(List<String> command) throws java.io.IOException {
+                if (blocked) throw new java.io.IOException("blocked");
+                launched.add(command);
+            }
+        };
     }
     private UpdateService installed() { return windows("1.2.0", home.resolve("DuesDesk").resolve("DuesDesk.exe")); }
 
     @Test
-    void aNewReleaseIsDownloadedOnceAndInstalledAfterTheAppCloses() throws Exception {
+    void aNewReleaseIsDownloadedOnceAndInstalledOnlyWhenThePersonSaysYes() throws Exception {
         UpdateService updates = installed();
         updates.check();
         updates.check();
@@ -70,17 +82,50 @@ class UpdateServiceTest {
         assertEquals(1, downloads.get(), "a finished download is kept, also after DuesDesk is opened again");
         assertEquals("a new version", Files.readString(folder().resolve("DuesDesk-1.3.0.exe")));
 
-        List<String> command = updates.command(42);
-        assertEquals(List.of("42", folder().resolve("DuesDesk-1.3.0.exe").toString(), home.resolve("DuesDesk").resolve("DuesDesk.exe").toString(), "no"),
-                command.subList(command.size() - 4, command.size()));
-        assertTrue(Files.exists(folder().resolve("install.ps1")));
-
-        assertFalse(updates.restartToUpdate(), "nothing can close the app outside the desktop window");
+        assertFalse(updates.installNow(), "nothing can close the app outside the desktop window");
         AtomicInteger closed = new AtomicInteger();
         updates.setCloseApp(closed::incrementAndGet);
-        assertTrue(updates.restartToUpdate());
-        assertEquals(1, closed.get());
-        assertEquals("yes", updates.command(42).getLast(), "the button opens the new version again");
+        assertEquals(List.of(), launched, "a finished download waits for a yes");
+
+        blocked = true;
+        assertFalse(updates.installNow());
+        assertEquals(0, closed.get(), "DuesDesk stays open when the update can't start");
+        blocked = false;
+        assertTrue(updates.installNow());
+        assertTrue(updates.installNow());
+        assertEquals(1, launched.size(), "a second click starts nothing new");
+        List<String> command = launched.getFirst();
+        assertEquals(List.of(Long.toString(ProcessHandle.current().pid()), folder().resolve("DuesDesk-1.3.0.exe").toString(), home.resolve("DuesDesk").resolve("DuesDesk.exe").toString()),
+                command.subList(command.size() - 3, command.size()));
+        assertTrue(Files.exists(folder().resolve("install.ps1")));
+    }
+
+    @Test
+    void aScanShowsItsProgressAndWhenItLastLooked() throws Exception {
+        hold = new java.util.concurrent.CountDownLatch(1);
+        UpdateService updates = installed();
+        assertEquals("", updates.getStatus().checked());
+        updates.checkInBackground();
+        assertTrue(java.util.Set.of(UpdateService.State.CHECKING, UpdateService.State.DOWNLOADING).contains(updates.getStatus().state()), "the page sees the scan at once");
+        for (int i = 0; i < 500 && updates.getStatus().percent() == 0; i++) Thread.sleep(10);
+        assertEquals(UpdateService.State.DOWNLOADING, updates.getStatus().state());
+        assertEquals(50, updates.getStatus().percent(), "13 of the 26 bytes the release lists");
+        hold.countDown();
+        for (int i = 0; i < 500 && !updates.getStatus().isReady(); i++) Thread.sleep(10);
+        assertTrue(updates.getStatus().isReady());
+        assertFalse(updates.getStatus().checked().isBlank());
+        assertEquals(List.of(), launched);
+    }
+
+    @Test
+    void aReadyUpdateWhoseFileIsGoneDoesNotCloseTheApp() throws Exception {
+        UpdateService updates = installed();
+        AtomicInteger closed = new AtomicInteger();
+        updates.setCloseApp(closed::incrementAndGet);
+        updates.check();
+        Files.delete(folder().resolve("DuesDesk-1.3.0.exe"));
+        assertFalse(updates.installNow());
+        assertEquals(0, closed.get());
     }
 
     @Test

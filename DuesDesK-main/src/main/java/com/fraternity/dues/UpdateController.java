@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.util.Map;
 
-/** Update status for the header button and Settings, and the two things a person can do about it. */
+/** Update status for the bar on every page and for Settings, and the two things a person can do about it. */
 @Controller
 @ControllerAdvice
 public class UpdateController {
@@ -42,6 +42,6 @@ public class UpdateController {
     @PostMapping("/updates/install")
     @ResponseBody
     public Map<String, Boolean> install() {
-        return Map.of("closing", updates.restartToUpdate());
+        return Map.of("closing", updates.installNow());
     }
 }

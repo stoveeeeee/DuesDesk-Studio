@@ -37,6 +37,11 @@
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
         }
+        .update-state { display:flex; align-items:center; gap:.9rem; }
+        .update-state > .bi { font-size:1.6rem; line-height:1; color:var(--accent); }
+        .update-state > .bi.is-good { color:var(--status-success-text); }
+        .update-state > .bi.is-bad { color:var(--status-danger-text); }
+        .update-state .progress { height:6px; }
     </style>
 <th:block th:replace="~{fragments :: navStyles}"></th:block>
 <script th:replace="~{fragments :: themeInit}"></script>
@@ -94,17 +99,24 @@
                 </div>
             </section>
 
-            <section class="surface-card settings-section" id="updates" aria-labelledby="updatesTitle">
+            <section class="surface-card settings-section" id="updates" aria-labelledby="updatesTitle"
+                     th:attr="data-state=${update.state.name()},data-version=${update.version},data-message=${update.message},data-link=${update.link},data-percent=${update.percent},data-checked=${update.checked}">
                 <div class="card-head">
                     <div>
-                        <h3 class="section-title" id="updatesTitle">Updates <span class="text-muted fw-normal tabular-nums" th:if="${!#strings.isEmpty(appVersion)}" th:text="'Version ' + ${appVersion}"></span></h3>
-                        <p class="section-subtitle tabular-nums mb-0" id="updateMessage" aria-live="polite" th:text="${update.message}"></p>
+                        <h3 class="section-title" id="updatesTitle">Updates</h3>
+                        <p class="section-subtitle tabular-nums" th:if="${!#strings.isEmpty(appVersion)}" th:text="'You have version ' + ${appVersion} + '. New ones only install when you say so.'"></p>
                     </div>
-                    <div class="d-flex flex-wrap gap-2" th:unless="${update.state.name() == 'OFF'}">
-                        <a th:href="${update.link}" class="btn btn-fintech-outline btn-sm" id="updateLink" target="_blank" rel="noopener" th:attr="hidden=${#strings.isEmpty(update.link)} ? 'hidden'">Download</a>
-                        <button type="button" class="btn btn-fintech-outline btn-sm" id="updateCheck">Check Now</button>
-                        <button type="button" class="btn btn-fintech-primary btn-sm" id="updateNow" data-update-install th:attr="hidden=${update.ready} ? null : 'hidden'">Restart and Update</button>
+                    <button type="button" class="btn btn-fintech-outline btn-sm" id="updateCheck">Check for updates</button>
+                </div>
+                <div class="card-body-pad update-state">
+                    <i class="bi" id="updateIcon" aria-hidden="true"></i>
+                    <div class="flex-grow-1">
+                        <div class="fw-semibold" id="updateTitle" aria-live="polite"></div>
+                        <div class="small text-muted tabular-nums"><span id="updateDetail"></span> <a id="updateNews" target="_blank" rel="noopener" data-update-link hidden>See what's new</a></div>
+                        <div class="progress mt-2" id="updateProgress" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100" hidden><div class="progress-bar"></div></div>
                     </div>
+                    <a class="btn btn-fintech-primary btn-sm" id="updateLink" target="_blank" rel="noopener" data-update-link hidden>Download</a>
+                    <button type="button" class="btn btn-fintech-primary btn-sm" id="updateNow" data-update-install hidden>Install</button>
                 </div>
             </section>
 
@@ -678,35 +690,54 @@
 </script>
 <script th:replace="~{fragments :: themeScript}"></script>
 <script>
-    // Updates: "Check Now" starts a check and follows it, download included, until there is an answer.
+    // Updates, the way Windows does it: scan, show what was found and its download, then wait for Install.
     (function () {
-        var button = document.getElementById('updateCheck');
-        if (!button) return;
+        var box = document.getElementById('updates'), check = document.getElementById('updateCheck');
+        var bar = document.getElementById('updateProgress'), link = document.getElementById('updateLink'), news = document.getElementById('updateNews');
+        var LOOK = {
+            READY: ['bi-arrow-repeat', 'accent'], DOWNLOADING: ['bi-download', 'accent'], CHECKING: ['bi-search', 'accent'],
+            MANUAL: ['bi-arrow-repeat', 'accent'], CURRENT: ['bi-check-circle', 'good'], FAILED: ['bi-exclamation-circle', 'bad']
+        };
+        function checkedText(iso) {
+            if (!iso) return '';
+            var then = new Date(iso), time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+            return 'Last checked ' + (then.toDateString() === new Date().toDateString() ? 'today' : then.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + ' at ' + time + '.';
+        }
         function show(status) {
-            document.getElementById('updateMessage').textContent = status.message;
-            document.getElementById('updateNow').hidden = status.state !== 'READY';
-            var link = document.getElementById('updateLink');
-            link.hidden = !status.link;
-            if (status.link) link.href = status.link;
+            if (window.duesDeskUpdate) window.duesDeskUpdate(status);
+            var state = status.state, found = state === 'READY' || state === 'MANUAL', loading = state === 'DOWNLOADING', last = checkedText(status.checked);
+            var look = LOOK[state] || ['bi-info-circle', 'accent'], percent = Number(status.percent) || 0;
+            document.getElementById('updateIcon').className = 'bi ' + look[0] + ' is-' + look[1];
+            document.getElementById('updateTitle').textContent = found || loading ? 'New update available: version ' + status.version : status.message;
+            document.getElementById('updateDetail').textContent = loading ? 'Downloading, ' + percent + '%'
+                : state === 'READY' ? 'Downloaded. DuesDesk closes, updates and opens again in about a minute. Your data stays where it is.'
+                : state === 'MANUAL' ? status.message : last;
+            bar.hidden = !loading;
+            bar.setAttribute('aria-valuenow', percent);
+            bar.firstElementChild.style.width = percent + '%';
+            document.getElementById('updateNow').hidden = state !== 'READY';
+            link.hidden = state !== 'MANUAL';
+            if (!link.hidden) link.href = status.link;
+            news.hidden = state !== 'READY';
+            if (!news.hidden) news.href = 'https://github.com/stoveeeeee/DuesDesk-Studio/releases/tag/v' + status.version;
+            check.disabled = loading || state === 'CHECKING';
+            if (check.disabled) setTimeout(follow, 1000);
         }
-        function follow(left) {
-            fetch('/updates/status').then(function (r) { return r.json(); }).then(function (status) {
-                show(status);
-                button.disabled = left > 0 && (left > 118 || status.state === 'DOWNLOADING');
-                if (button.disabled) setTimeout(function () { follow(left - 1); }, 1500);
-            }).catch(function () { button.disabled = false; });
+        function follow() {
+            fetch('/updates/status').then(function (r) { return r.json(); }).then(show).catch(function () { check.disabled = false; });
         }
-        document.getElementById('updateLink').addEventListener('click', function (event) {
-            if (!window.desktopBridge) return;
-            event.preventDefault();
-            window.desktopBridge.openExternal(this.href);
+        box.querySelectorAll('[data-update-link]').forEach(function (each) {
+            each.addEventListener('click', function (event) {
+                if (!window.desktopBridge) return;
+                event.preventDefault();
+                window.desktopBridge.openExternal(each.href);
+            });
         });
-        button.addEventListener('click', function () {
-            button.disabled = true;
-            document.getElementById('updateMessage').textContent = 'Checking…';
-            fetch('/updates/check', { method: 'POST' }).then(function () { setTimeout(function () { follow(120); }, 1200); })
-                .catch(function () { button.disabled = false; });
+        check.addEventListener('click', function () {
+            check.disabled = true;
+            fetch('/updates/check', { method: 'POST' }).then(function (r) { return r.json(); }).then(show).catch(function () { check.disabled = false; });
         });
+        show(box.dataset);
     })();
 </script>
 <script>

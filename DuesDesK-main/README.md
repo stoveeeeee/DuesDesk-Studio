@@ -96,7 +96,7 @@ Then open <http://localhost:8080>. Data and the backup key are kept in the `dues
 
 ## Updates
 
-The installed app looks for a newer [release](https://github.com/stoveeeeee/DuesDesk-Studio/releases) shortly after it opens and every four hours. It downloads the new version in the background, checks it against the fingerprint GitHub lists, and installs it when you close DuesDesk. The **Update** button at the top installs it right away and opens DuesDesk again. **Settings > Updates** shows the version and has **Check Now**. Your data stays where it is, and DuesDesk keeps a copy of it from before each update.
+The installed app looks for a newer [release](https://github.com/stoveeeeee/DuesDesk-Studio/releases) shortly after it opens and every hour. It downloads the new version in the background and checks it against the fingerprint GitHub lists. Then a **New update available** bar appears at the top, also if you are in the middle of using DuesDesk. Nothing is installed until you choose **Update Now**, which closes DuesDesk, updates it and opens it again. **Later** hides the bar until you next open DuesDesk; the **Update** button at the top brings it back. **Settings > Updates** works like Windows Update: **Check for updates** scans, shows the download, and then offers **Install**. Your data stays where it is, and DuesDesk keeps a copy of it from before each update.
 
 Versions up to 1.2.0 can't do this, so they need one last manual install. The portable Windows copy, and a Mac copy that isn't in Applications, link to the download instead.
 

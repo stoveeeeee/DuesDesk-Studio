@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs a downloaded DuesDesk update once the app has closed. Started by UpdateService.
 # The new app is copied next to the old one first, so the old one stays in place until the new one is complete.
-pid=$1; image=$2; app=$3; reopen=$4
+pid=$1; image=$2; app=$3
 i=0
 while kill -0 "$pid" 2>/dev/null; do
   i=$((i + 1)); [ "$i" -gt 60 ] && exit 1
@@ -18,5 +18,5 @@ if hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image" && ditto "$m
 fi
 rm -rf "$new"
 hdiutil detach "$mount" -force
-[ "$reopen" = yes ] && open "$app"
+open "$app"
 exit 0

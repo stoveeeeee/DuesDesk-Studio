@@ -401,6 +401,15 @@
 
     /* ---- Application shell: sticky header stack = utility bar + floating pill navigation ---- */
     .app-header-stack { position: sticky; top: 0; z-index: 1030; background: var(--glass-bg); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-bottom: 1px solid var(--border-subtle); }
+    /* New update: a bar under the menu, in the page flow so it covers nothing */
+    .update-bar { background: var(--accent-soft); border-top: 1px solid var(--accent-soft-border); color: var(--text-primary); }
+    .update-bar-row { display: flex; align-items: center; gap: .75rem; padding-top: .5rem; padding-bottom: .5rem; font-size: 13px; animation: update-bar-in .22s ease-out; }
+    .update-bar-row > .bi { color: var(--accent); font-size: 1rem; }
+    .update-bar-text { flex: 1 1 auto; min-width: 0; }
+    .update-bar-actions { display: flex; gap: .5rem; flex: none; }
+    @keyframes update-bar-in { from { opacity: 0; transform: translateY(-8px); } }
+    @media (prefers-reduced-motion: reduce) { .update-bar-row { animation: none; } }
+    @media (max-width: 640px) { .update-bar-row { flex-wrap: wrap; } }
     .app-header-stack .app-navbar { margin-bottom: 0 !important; }
     .app-header-stack .section-nav { margin-top: 0; margin-bottom: 0; border-bottom: 0; }
     .app-header-stack + main { padding-top: 1.5rem; }
@@ -1640,8 +1649,7 @@
                 <div th:replace="~{fragments :: nav(${active})}"></div>
             </div>
             <div class="shell-end">
-                <button type="button" class="btn btn-fintech-primary btn-sm update-ready" data-update-install th:if="${update != null and update.ready}"
-                        th:title="'Version ' + ${update.version} + ' is ready. It also installs when you close DuesDesk.'">
+                <button type="button" class="btn btn-fintech-primary btn-sm update-ready" data-update-open hidden title="See the new update">
                     <i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Update</span></button>
                 <div class="dropdown notif-bell" th:if="${headerAlerts != null}">
                     <button type="button" class="btn icon-btn notif-toggle" data-bs-toggle="dropdown" aria-expanded="false"
@@ -1669,22 +1677,75 @@
             </div>
         </div>
     </div>
+    <!-- Appears by itself, also on a page that is already open, once a new version is ready. Update Now is the person's yes;
+         without it nothing is installed. Later hides the bar until DuesDesk is opened again and leaves the header button. -->
+    <div class="update-bar" data-update-bar role="status" hidden
+         th:attr="data-state=${update != null} ? ${update.state.name()} : 'OFF',data-version=${update != null} ? ${update.version} : '',data-message=${update != null} ? ${update.message} : '',data-link=${update != null} ? ${update.link} : ''">
+        <div class="container-xxl px-3 px-md-4 update-bar-row">
+            <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
+            <span class="update-bar-text tabular-nums"><strong>New update available</strong> <span data-update-text></span></span>
+            <span class="update-bar-actions">
+                <button type="button" class="btn btn-fintech-outline btn-sm" data-update-later>Later</button>
+                <a class="btn btn-fintech-primary btn-sm" data-update-download target="_blank" rel="noopener" hidden>Download</a>
+                <button type="button" class="btn btn-fintech-primary btn-sm" data-update-install>Update Now</button>
+            </span>
+        </div>
+    </div>
+    <script>
+        (function () {
+            var bar = document.querySelector('[data-update-bar]'), open = document.querySelector('[data-update-open]');
+            var text = bar.querySelector('[data-update-text]'), later = bar.querySelector('[data-update-later]');
+            var now = bar.querySelector('[data-update-install]'), download = bar.querySelector('[data-update-download]');
+            var version = '', busy = false, KEY = 'duesdesk-update-later';
+            function put(off) { try { sessionStorage.setItem(KEY, off); } catch (e) { /* the bar just comes back on the next page */ } }
+            function putOff() { try { return sessionStorage.getItem(KEY); } catch (e) { return ''; } }
+            function draw() {
+                bar.hidden = !version || putOff() === version;
+                open.hidden = !version || !bar.hidden;
+            }
+            // Takes what /updates/status answers. Also used by Settings after "Check Now".
+            window.duesDeskUpdate = function (status) {
+                if (busy || status.state === 'CHECKING' || status.state === 'DOWNLOADING') return;
+                var manual = status.state === 'MANUAL';
+                version = manual || status.state === 'READY' ? status.version : '';
+                text.textContent = manual ? status.message
+                    : 'Version ' + version + '. DuesDesk closes, updates and opens again in about a minute. Your data stays where it is.';
+                now.hidden = manual; download.hidden = !manual;
+                if (manual) download.href = status.link;
+                draw();
+            };
+            window.duesDeskUpdate({ state: bar.dataset.state, version: bar.dataset.version, message: bar.dataset.message, link: bar.dataset.link });
+            var timer = setInterval(function () {
+                fetch('/updates/status').then(function (r) { return r.json(); }).then(function (status) {
+                    if (status.state === 'OFF') clearInterval(timer); else window.duesDeskUpdate(status);
+                }).catch(function () { /* closing, or busy: the next minute asks again */ });
+            }, 60000);
+            later.addEventListener('click', function () { put(version); draw(); });
+            open.addEventListener('click', function () { put(''); draw(); now.focus(); });
+            download.addEventListener('click', function (event) {
+                if (!window.desktopBridge) return;
+                event.preventDefault();
+                window.desktopBridge.openExternal(download.href);
+            });
+            // Settings has an install button of its own, further down the page.
+            document.addEventListener('click', function (event) {
+                if (busy || !event.target.closest('[data-update-install]')) return;
+                busy = true; bar.hidden = false; open.hidden = true;
+                now.disabled = later.disabled = true;
+                text.textContent = 'Updating. DuesDesk closes now and opens again in about a minute.';
+                fetch('/updates/install', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (answer) {
+                    if (answer.closing) return;
+                    busy = false; now.disabled = later.disabled = false;
+                    text.textContent = "The update couldn't start, so nothing changed. Try again in a minute.";
+                }).catch(function () { /* closed before it could answer */ });
+            });
+        })();
+    </script>
     <script>
         (function () {
             var today = new Date();
             document.querySelectorAll('[data-today-text]').forEach(function (el) {
                 el.textContent = today.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
-            });
-            // Closes the app, installs the downloaded update and opens it again.
-            document.querySelectorAll('[data-update-install]').forEach(function (button) {
-                button.addEventListener('click', function () {
-                    button.disabled = true;
-                    fetch('/updates/install', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (answer) {
-                        if (answer.closing) { window.duesDeskToast('Updating. DuesDesk closes and opens again in about a minute.'); return; }
-                        button.disabled = false;
-                        window.duesDeskToast('Close DuesDesk to install the update.');
-                    }).catch(function () { button.disabled = false; });
-                });
             });
             var mac = /Mac|iPhone|iPad/.test(navigator.platform);
             document.querySelectorAll('[data-mod-key]').forEach(function (el) { el.textContent = mac ? '⌘' : 'Ctrl'; });
