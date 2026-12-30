@@ -111,10 +111,16 @@ class TextbeltSmsProviderTest {
     @Test
     void refusalsAreExplainedAndNeverRepeatTheKey() throws Exception {
         TextbeltSmsProvider textbelt = connected();
-        answer = refused("Whitelist first: https://textbelt.com/whitelist?key=" + KEY, 20);
+        answer = refused("Message refused for " + KEY, 20);
+        SmsProvider.Result wording = textbelt.sendSms("5552340001", "Hi");
+        assertEquals("Textbelt: Message refused for [your key]", wording.message());
+        assertEquals(SmsProvider.Problem.MESSAGE, wording.problem());
+        answer = refused("Sorry, ability to send URLs via text is limited to verified accounts. Please go to https://textbelt.com/whitelist?key=" + KEY
+                + " or email support@textbelt.com with your use case and we will verify your key ASAP.", 20);
         SmsProvider.Result links = textbelt.sendSms("5552340001", "Hi");
-        assertEquals("Textbelt: Whitelist first: https://textbelt.com/whitelist?key=[your key]", links.message());
-        assertEquals(SmsProvider.Problem.MESSAGE, links.problem());
+        assertEquals("Textbelt won't send links until it approves your key, so this text was not sent. Ask for approval at textbelt.com/whitelist.", links.message());
+        assertEquals(SmsProvider.Problem.LINK, links.problem());
+        assertFalse(links.stop(), "a text without a link can still go out");
         answer = refused("Invalid phone number", 20);
         assertEquals(SmsProvider.Problem.NUMBER, textbelt.sendSms("5552340001", "Hi").problem());
         answer = refused("Out of quota. Refill at https://textbelt.com/purchase?key=" + KEY, 0);
@@ -227,7 +233,7 @@ class TextbeltSmsProviderTest {
         TextQueueService.Sent text = new TextQueueService.Sent("member", "m1", List.of("i1"), "Hi", "SENT");
         answer = refused("Sending URLs is disabled", 38);
         TextQueueService.AutoSent failed = queue.autoSend(text);
-        assertEquals("stop", failed.next());
+        assertEquals("link", failed.next());
         assertNull(member(1).getLastRemindedAt());
         answer = sent(37);
         TextQueueService.AutoSent result = queue.autoSend(text);

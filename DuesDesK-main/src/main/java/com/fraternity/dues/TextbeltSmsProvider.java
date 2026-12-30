@@ -32,6 +32,7 @@ public class TextbeltSmsProvider implements SmsProvider {
     static final String TEST_ENDING = "_test";
     /** The pause after each text, so a long list doesn't reach Textbelt all at once. */
     static final Duration PAUSE = Duration.ofMillis(300);
+    private static final java.util.regex.Pattern LINK_REFUSED = java.util.regex.Pattern.compile("\\b(urls?|links?)\\b|whitelist");
 
     private final SmsCredentialStore credentials;
     private final String environmentKey;
@@ -207,6 +208,10 @@ public class TextbeltSmsProvider implements SmsProvider {
         if (error.isEmpty()) {
             return new Result(false, status == 429 ? "Textbelt is limiting how fast texts go out. Wait a minute, then continue."
                     : "Textbelt gave an answer DuesDesk can't read (" + status + ").", left, Problem.SERVICE);
+        }
+        // "Sorry, ability to send URLs via text is limited to verified accounts. Please go to https://textbelt.com/whitelist?key=..."
+        if (LINK_REFUSED.matcher(words).find()) {
+            return new Result(false, "Textbelt won't send links until it approves your key, so this text was not sent. Ask for approval at textbelt.com/whitelist.", left, Problem.LINK);
         }
         return new Result(false, "Textbelt: " + error, left, number ? Problem.NUMBER : Problem.MESSAGE);
     }

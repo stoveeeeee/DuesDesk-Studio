@@ -48,6 +48,8 @@
     .texts-reply { display:flex; gap:.5rem; margin-top:.5rem; }
     .texts-reply .form-control { min-width:0; }
     .texts-reply .btn { flex:0 0 auto; }
+    .tq-nolink { display:grid; gap:.5rem; }
+    .tq-nolink-text { padding:.45rem .65rem; font-size:12.5px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text-primary); background:var(--bg-subtle); border:1px solid var(--border-subtle); }
     .tq-note { font-size:12.5px; color:var(--text-muted); }
     .tq-note.is-error { color:var(--status-danger-text); font-weight:600; }
 </style>
@@ -83,6 +85,12 @@
             <span class="tq-note text-center" id="tqQrNote">Point your phone camera at the code, tap the banner, then send.</span>
         </div>
         <p class="tq-note mb-0" id="tqStatus" role="status" aria-live="polite"></p>
+        <div class="tq-nolink" id="tqNoLink" hidden>
+            <p class="tq-note mb-0" id="tqNoLinkNote">Without the link, it will say:</p>
+            <div class="tq-nolink-text tabular-nums" id="tqNoLinkText"></div>
+            <button type="button" class="btn btn-fintech-primary" id="tqNoLinkSend" aria-describedby="tqNoLinkNote tqNoLinkText"></button>
+            <p class="tq-note mb-0">To keep the link, use the buttons above to send it from your own number, or <a href="https://textbelt.com/whitelist" target="_blank" rel="noopener" data-external-link>ask Textbelt to approve your key</a>.</p>
+        </div>
         <details class="tq-template" id="tqTemplate">
             <summary>Change the message for everyone</summary>
             <div class="tq-tokens" role="group" aria-label="Insert a detail">
@@ -219,6 +227,18 @@
             return person.paymentLink || lines.length === 1 || line.indexOf('{paymentLink}') === -1 || /\{(firstName|name|amountDue|nextDueDate)\}/.test(line);
         }).join('\n').replace(/\{(firstName|name|amountDue|nextDueDate|paymentLink)\}/g, function (all, key) { return person[key] || ''; }).trim();
     }
+    // Web addresses, with "Venmo: " in front when it is there. Email addresses, such as a Zelle account, are not links.
+    var LINK = /(^|[^\w@.\/-])(?:(?:Venmo|Cash App|PayPal): *)?(?:(?:https?:\/\/|www\.)\S*[^\s.,;:!?)]|(?:[a-z0-9-]+\.)+(?:com|net|org|edu|gov|app|me|io|co|us|ly|link)\b(?![@.]\w)(?:\/(?:\S*[^\s.,;:!?)])?)?)/gi;
+    /** The message without its links. A line that only introduced one ("Pay here:") goes too. */
+    function withoutLinks(text, person) {
+        return text.split('\n').map(function (line) {
+            var rest = line.replace(LINK, '$1');
+            if (rest === line) return line;
+            rest = rest.replace(/\( *\)/g, '').replace(/ {2,}/g, ' ').replace(/ +([.,;!?])/g, '$1').trim();
+            if (/^[^.!?$\d]{0,40}$/.test(rest) && (!person.firstName || rest.indexOf(person.firstName) === -1)) return null;
+            return rest.replace(/[\s:,;-]+$/, '.');
+        }).filter(function (line) { return line !== null; }).join('\n').trim();
+    }
     function textFor(i) {
         var person = queue.recipients[i];
         return state[i].text !== null ? state[i].text : person.message !== null ? person.message : fill(template.value, person);
@@ -302,6 +322,7 @@
             button.classList.toggle('disabled', empty);
             if (button.tagName === 'BUTTON') button.disabled = empty; else button.setAttribute('aria-disabled', String(empty));
         });
+        $('tqNoLink').hidden = true;
         showCredits();
         drawQr();
     }
@@ -414,7 +435,23 @@
             return result;
         });
     }
-    $('tqAuto').addEventListener('click', function () {
+    /** Textbelt refused the link in this text: shows it without one, and what the button sends. {@code send} runs on a click. */
+    var sendWithout = null;
+    function offerWithout(label, send) {
+        var text = withoutLinks(message.value, queue.recipients[at]);
+        if (!text || text === message.value.trim()) return;
+        $('tqNoLinkText').textContent = text;
+        $('tqNoLinkSend').textContent = label;
+        sendWithout = send;
+        $('tqNoLink').hidden = false;
+        $('tqNoLink').scrollIntoView({ block: 'nearest' });
+    }
+    function dropLinks(i) {
+        var text = withoutLinks(textFor(i), queue.recipients[i]);
+        if (text) state[i].text = text;
+    }
+    $('tqNoLinkSend').addEventListener('click', function () { if (!busy && sendWithout) sendWithout(); });
+    function sendOne() {
         if (busy) return;
         busy = true;
         var i = at, mine = queue;
@@ -422,13 +459,23 @@
         autoSend(i).then(function (result) {
             busy = false;
             if (queue !== mine) return;
-            if (!result.ok) { say(result.message, true); return; }
+            if (!result.ok) {
+                say(result.message, true);
+                if (result.next === 'link') offerWithout('Send without the link', function () {
+                    dropLinks(i);
+                    message.value = textFor(i);
+                    syncLinks();
+                    sendOne();
+                });
+                return;
+            }
             go(i + 1);
             sayMore(credits);
         });
-    });
+    }
+    $('tqAuto').addEventListener('click', sendOne);
     function sayMore(text) { say([status.textContent, text].filter(Boolean).join(' ')); }
-    $('tqAutoAll').addEventListener('click', function () {
+    function sendAll(plain) {
         if (busy) return;
         busy = true;
         var flagged = [], sent = 0;
@@ -445,6 +492,7 @@
                 else sayMore(credits);
                 return;
             }
+            if (plain) dropLinks(waiting[n]);
             go(waiting[n]);
             say('Sending ' + (n + 1) + ' of ' + waiting.length + '…');
             autoSend(waiting[n]).then(function (result) {
@@ -458,9 +506,12 @@
                 if (result.ok) go(waiting[n + 1]);
                 say(sent + ' sent, then it stopped: ' + (result.ok ? 'that used the last Textbelt credit. ' + (waiting.length - n - 1) + ' still to text.' : result.message)
                     + (flagged.length ? ' Phone number not accepted: ' + flagged.join(', ') + '.' : ''), true);
+                var left = waiting.length - n;
+                if (result.next === 'link') offerWithout(left === 1 ? 'Send without the link' : 'Send all ' + left + ' without links', function () { sendAll(true); });
             });
         })(0);
-    });
+    }
+    $('tqAutoAll').addEventListener('click', function () { sendAll(false); });
 
     message.addEventListener('input', function () { state[at].text = message.value; state[at].logged = false; syncLinks(); });
     template.addEventListener('input', function () { if (state[at].text === null) { message.value = textFor(at); syncLinks(); } });

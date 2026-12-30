@@ -189,7 +189,7 @@ public class TextQueueService {
 
     /**
      * What one automatic send came to. {@code next} tells a list what to do: "go" on, "skip" a phone number that can't be
-     * texted, or "stop". {@code credits} is what is left, or "" when unknown.
+     * texted, or "stop". "link" stops it too, but the text may pass without its link. {@code credits} is what is left, or "" when unknown.
      */
     public record AutoSent(boolean ok, String message, String next, String credits, Integer creditsLeft) {
         static AutoSent refused(String message) {
@@ -213,7 +213,8 @@ public class TextQueueService {
             if (member == null) return AutoSent.refused("That member is no longer on the roster.");
             outcome = smsService.sendQueued(member, installments(member, sent), sent.message());
         }
-        String next = outcome.stop() ? "stop" : outcome.sent() ? "go" : outcome.problem() == SmsProvider.Problem.NUMBER ? "skip" : "stop";
+        String next = outcome.stop() ? "stop" : outcome.sent() ? "go" : outcome.problem() == SmsProvider.Problem.NUMBER ? "skip"
+                : outcome.problem() == SmsProvider.Problem.LINK ? "link" : "stop";
         return new AutoSent(outcome.sent(), outcome.sent() ? textedLabel(LocalDateTime.now().toString(), "") : outcome.outcome(), next,
                 outcome.quotaRemaining() == null ? "" : TextbeltSmsProvider.credits(outcome.quotaRemaining()) + ".", outcome.quotaRemaining());
     }

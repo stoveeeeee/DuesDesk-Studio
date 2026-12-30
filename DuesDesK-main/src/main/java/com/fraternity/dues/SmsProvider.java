@@ -15,6 +15,8 @@ public interface SmsProvider {
         NUMBER,
         /** The service turned down this message. Other wording may pass. */
         MESSAGE,
+        /** The service doesn't accept links from this key. The same message without its link may pass. */
+        LINK,
         /** Nothing more can be sent now: no credits, no connection, no key. */
         SERVICE
     }

@@ -4,7 +4,8 @@ const { test, expect } = require('@playwright/test');
 const http = require('node:http');
 
 const KEY = 'e2e0123456789key';
-let server, requests, credits, refuse;
+let server, requests, credits, refuse, noLinks;
+const LINKS_REFUSED = 'Sorry, ability to send URLs via text is limited to verified accounts. Please go to https://textbelt.com/whitelist?key=' + KEY;
 
 test.beforeAll(async ({}, info) => {
     server = http.createServer((request, response) => {
@@ -16,6 +17,7 @@ test.beforeAll(async ({}, info) => {
             let reply;
             if (request.method === 'GET') reply = { success: true, quotaRemaining: credits };
             else if (refuse) reply = { success: false, error: refuse, quotaRemaining: credits };
+            else if (noLinks && /https?:|\.com\b/.test(sent.message)) reply = { success: false, error: LINKS_REFUSED, quotaRemaining: credits };
             else if (credits <= 0) reply = { success: false, error: 'Out of quota', quotaRemaining: 0 };
             else reply = { success: true, textId: '1', quotaRemaining: sent.key.endsWith('_test') ? credits : --credits };
             response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply));
@@ -29,6 +31,7 @@ test.beforeEach(async ({ page }) => {
     requests = [];
     credits = 38;
     refuse = '';
+    noLinks = false;
     page.failures = [];
     page.on('pageerror', error => page.failures.push(error.message));
     await page.request.post('/settings/sms/disconnect');
@@ -90,9 +93,9 @@ test('a Textbelt key saves, shows its credits, tests, sends and is removed, and 
     // The hand-off stays the main button. Sending automatically is the extra one.
     const [id] = await openQueue(page);
     await expect(page.locator('#tqOpen')).toBeVisible();
-    refuse = 'Sending URLs is disabled for ' + KEY;
+    refuse = 'Message refused for ' + KEY;
     await page.click('#tqAuto');
-    await expect(page.locator('#tqStatus')).toHaveText('Textbelt: Sending URLs is disabled for [your key]');
+    await expect(page.locator('#tqStatus')).toHaveText('Textbelt: Message refused for [your key]');
     refuse = '';
     const text = await page.locator('#tqMessage').inputValue();
     await page.click('#tqAuto');
@@ -148,4 +151,54 @@ test('sending a list stops at the last credit and says who is left', async ({ pa
     expect(requests.length).toBe(2);
     await page.goto('/settings');
     await expect(page.locator('#smsQuota')).toHaveText('0 credits left');
+});
+
+test('a text Textbelt refuses for its link can be sent without it', async ({ page }) => {
+    await page.request.post('/settings/sms', { form: { apiKey: KEY, enabled: 'true' } });
+    noLinks = true;
+    await openQueue(page);
+    const box = page.locator('#tqNoLink'), without = page.locator('#tqNoLinkText'), text = page.locator('#tqMessage');
+    await expect(box).toBeHidden();
+    for (const [written, left] of [
+        ['Hi Jo, you owe $250.00.\nPay here: https://venmo.com/?txn=pay&recipients=Chapter&amount=250.00&note=Jo%20Lee%20-%20Dues', 'Hi Jo, you owe $250.00.'],
+        ['Reply to set up a plan. It takes a minute: Venmo: https://venmo.com/?txn=pay\nCash App: https://cash.app/$Chapter/250.00\nZelle: pay@my-chapter.com\nThanks!',
+            'Reply to set up a plan. It takes a minute.\nZelle: pay@my-chapter.com\nThanks!'],
+        ['You owe $5. See venmo.com/u/chapter, or call me (www.example.com/a?b=1).', 'You owe $5. See, or call me.'],
+    ]) {
+        // The stand-in server also refuses the email address, as a stricter service might.
+        await text.fill(written);
+        await expect(box).toBeHidden();
+        await page.click('#tqAuto');
+        await expect(without).toHaveText(left, { useInnerText: true });
+    }
+    await expect(page.locator('#tqStatus')).toContainText("Textbelt won't send links until it approves your key");
+
+    // With nothing left to say, there is nothing to offer.
+    await text.fill('https://venmo.com/u/chapter');
+    await page.click('#tqAuto');
+    await expect(page.locator('#tqStatus')).toContainText("won't send links");
+    await expect(box).toBeHidden();
+
+    await text.fill('You owe $5.\nPay here: https://venmo.com/u/chapter');
+    await page.click('#tqAuto');
+    await page.click('#tqNoLinkSend');
+    await expect(page.locator('#tqStatus')).toHaveText('All done. Everyone in this queue has been texted. 37 Textbelt credits left.');
+    await expect(box).toBeHidden();
+    expect(requests.at(-1).body.message).toBe('You owe $5.');
+});
+
+test('a list refused for its links goes on without them, and only when asked', async ({ page }) => {
+    await page.request.post('/settings/sms', { form: { apiKey: KEY, enabled: 'true' } });
+    noLinks = true;
+    await openQueue(page, 3);
+    await page.locator('#tqTemplate summary').click();
+    await page.fill('#tqTemplateText', 'Hi {firstName}, you owe {amountDue}.\nPay here: https://venmo.com/u/chapter');
+    await page.click('#tqAutoAll');
+    await expect(page.locator('#tqStatus')).toContainText('0 sent, then it stopped: Textbelt won');
+    await expect(page.locator('#tqNoLinkSend')).toHaveText('Send all 3 without links');
+    expect(requests.length).toBe(1);
+    await page.click('#tqNoLinkSend');
+    await expect(page.locator('#tqStatus')).toHaveText('All done. Everyone in this queue has been texted. 35 Textbelt credits left.');
+    expect(requests.length).toBe(4);
+    for (const request of requests.slice(1)) expect(request.body.message).toMatch(/^Hi \S+, you owe \$[\d,.]+\.$/);
 });
