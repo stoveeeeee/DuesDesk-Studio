@@ -24,8 +24,11 @@ test('only a payment that was sent fills the box, and it comes off what is owed'
     // The buttons in the box still work; the rest of it opens the page.
     await card.locator('button', { hasText: 'Edit' }).click();
     await expect(page.locator('#ihqBillModal')).toBeVisible();
-    await page.locator('#ihqBillModal .btn-close').click();
-    await expect(page.locator('#ihqBillModal')).toBeHidden();
+    // Bootstrap ignores Close while the dialog is still opening.
+    await expect(async () => {
+        await page.locator('#ihqBillModal .btn-close').click({ timeout: 1000 });
+        await expect(page.locator('#ihqBillModal')).toBeHidden({ timeout: 1000 });
+    }).toPass();
     await card.click({ position: { x: 60, y: 75 } });
     await expect(page).toHaveURL(/\/ihq$/);
     await expect(page.locator('#ihqHeld')).toContainText('$1,500.00');

@@ -113,7 +113,7 @@
             </div>
         </section>
         <section class="col-12 col-lg-5" th:if="${ihq.bill > 0}" aria-labelledby="ihqPlanTitle">
-            <div class="surface-card h-100">
+            <div class="surface-card">
                 <div class="card-head"><div>
                     <h3 class="section-title" id="ihqPlanTitle">Budget for the rest</h3>
                     <p class="section-subtitle" th:if="${!#lists.isEmpty(ihq.steps)}" th:text="'Put aside ' + '$' + ${#numbers.formatDecimal(ihq.savings.monthly, 1, 'COMMA', 2, 'POINT')} + ' a month to have the full bill by ' + ${ihq.dueText} + '.'"></p>

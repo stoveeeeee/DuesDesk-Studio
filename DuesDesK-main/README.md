@@ -100,7 +100,7 @@ The installed app looks for a newer [release](https://github.com/stoveeeeee/Dues
 
 Versions up to 1.2.0 can't do this, so they need one last manual install. The portable Windows copy, and a Mac copy that isn't in Applications, link to the download instead.
 
-To publish an update, push to `main`. `.github/workflows/release.yml` runs the unit tests, builds the installers, checks that they can start and update themselves, and publishes the release. If the tests or the Windows build fail, nothing is published. The last number of the version goes up by itself; for a bigger step, such as 1.3.0, raise the version in `pom.xml`. Pushes that only change this README or tests don't publish anything, and `[skip ci]` in the commit message holds a push back.
+To publish an update, push to `main`. `.github/workflows/release.yml` runs the unit tests, builds the installers, checks that they can start and update themselves, and publishes the release. If the tests or the Windows build fail, nothing is published. Mac installers are added to the release when they finish; if GitHub had no Mac free, **Re-run failed jobs** on that run in the Actions tab tries again. The last number of the version goes up by itself; for a bigger step, such as 1.3.0, raise the version in `pom.xml`. Pushes that only change this README or tests don't publish anything, and `[skip ci]` in the commit message holds a push back.
 
 ## Building installers
 
