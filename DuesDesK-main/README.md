@@ -94,6 +94,14 @@ docker compose up -d --build
 
 Then open <http://localhost:8080>. Data and the backup key are kept in the `duesdesk-data` volume (`/data` in the container), so they survive rebuilds. DuesDesk has no login, so `compose.yaml` publishes the port on `127.0.0.1` only; don't expose it to a network without adding authentication. To enable live SMS, set `SMS_SIMULATION_MODE=false` and `TEXTBELT_API_KEY` in your shell or a `.env` file next to `compose.yaml`.
 
+## Updates
+
+The installed app looks for a newer [release](https://github.com/stoveeeeee/DuesDesk-Studio/releases) shortly after it opens and every four hours. It downloads the new version in the background, checks it against the fingerprint GitHub lists, and installs it when you close DuesDesk. The **Update** button at the top installs it right away and opens DuesDesk again. **Settings > Updates** shows the version and has **Check Now**. Your data stays where it is, and DuesDesk keeps a copy of it from before each update.
+
+Versions up to 1.2.0 can't do this, so they need one last manual install. The portable Windows copy, and a Mac copy that isn't in Applications, link to the download instead.
+
+To publish an update, push to `main`. `.github/workflows/release.yml` runs the unit tests, builds the installers, checks that they can start and update themselves, and publishes the release. If the tests or the Windows build fail, nothing is published. The last number of the version goes up by itself; for a bigger step, such as 1.3.0, raise the version in `pom.xml`. Pushes that only change this README or tests don't publish anything, and `[skip ci]` in the commit message holds a push back.
+
 ## Building installers
 
 JavaFX native libraries are chosen for the computer that builds, so build each installer on its own OS:

@@ -6,6 +6,14 @@ on:
       release_tag:
         description: Existing release to attach the installer to (leave blank to skip)
         default: ''
+  workflow_call:            # release.yml builds every update through this
+    inputs:
+      release_tag:
+        type: string
+        default: ''
+      version:
+        type: string
+        default: ''
   push:
     tags: ['v*']            # also runs when you push a tag like v1.0.1
 
@@ -48,6 +56,14 @@ jobs:
           choco install wixtoolset -y --no-progress
           $wix = (Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" | Select-Object -First 1).FullName
           Add-Content $env:GITHUB_PATH $wix
+
+      # An update has to say its own version, or installed copies would keep offering it.
+      - name: Set the version
+        if: inputs.version != ''
+        shell: bash
+        env:
+          NEW_VERSION: ${{ inputs.version }}
+        run: mvn -B -q versions:set "-DnewVersion=$NEW_VERSION" -DgenerateBackupPoms=false
 
       # Building on Windows makes Maven pull the Windows JavaFX natives (-win jars)
       - name: Build jar
@@ -113,10 +129,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: packaging/test-windows-update.ps1 -Installer (Get-ChildItem installers\*.exe | Select-Object -First 1).FullName
 
+      # Every installed copy depends on this build's updater to get the next one, so it has to work before it ships.
+      - name: Check that this version can update itself
+        shell: pwsh
+        run: |
+          & "$env:JAVA_HOME\bin\jpackage.exe" --type exe --name DuesDesk --app-version 99.0.0 `
+            --input dist --main-jar "dues-manager-$env:VERSION.jar" `
+            --main-class org.springframework.boot.loader.launch.JarLauncher `
+            --runtime-image "$env:JAVA_HOME" `
+            --win-menu --win-shortcut --win-per-user-install `
+            --win-upgrade-uuid C616A48C-E221-4BA2-A02C-7835AABE05BC `
+            --resource-dir jpackage-resources `
+            --dest next
+          packaging/test-self-update.ps1 -Update next\DuesDesk-99.0.0.exe
+
       - name: Attach to release
-        if: github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/')
+        if: inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: gh release upload $env:TAG installers/*.exe DuesDesk-portable.zip --clobber

@@ -113,6 +113,7 @@ public class DesktopApp extends Application {
             web.getEngine().load("http://localhost:" + port + path);
         }));
         ctx.getBean(NotificationService.class).setNotifier(notifier);
+        ctx.getBean(UpdateService.class).setCloseApp(() -> javafx.application.Platform.runLater(javafx.application.Platform::exit));
     }
 
     /**
@@ -147,7 +148,9 @@ public class DesktopApp extends Application {
         // Closing the window or pressing Cmd+Q lands here and shuts the server down.
         if (notifier != null) notifier.close();
         if (ctx != null) {
-            ctx.close();
+            UpdateService updates = ctx.getBean(UpdateService.class);
+            ctx.close(); // Everything is saved and the data file is released before an update starts.
+            updates.installOnClose();
         }
     }
 }

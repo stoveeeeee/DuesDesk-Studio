@@ -1640,6 +1640,9 @@
                 <div th:replace="~{fragments :: nav(${active})}"></div>
             </div>
             <div class="shell-end">
+                <button type="button" class="btn btn-fintech-primary btn-sm update-ready" data-update-install th:if="${update != null and update.ready}"
+                        th:title="'Version ' + ${update.version} + ' is ready. It also installs when you close DuesDesk.'">
+                    <i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Update</span></button>
                 <div class="dropdown notif-bell" th:if="${headerAlerts != null}">
                     <button type="button" class="btn icon-btn notif-toggle" data-bs-toggle="dropdown" aria-expanded="false"
                             th:attr="aria-label=${#lists.isEmpty(headerAlerts)} ? 'Alerts: nothing needs attention' : 'Alerts: ' + ${#lists.size(headerAlerts)} + ' need attention'"
@@ -1671,6 +1674,17 @@
             var today = new Date();
             document.querySelectorAll('[data-today-text]').forEach(function (el) {
                 el.textContent = today.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+            });
+            // Closes the app, installs the downloaded update and opens it again.
+            document.querySelectorAll('[data-update-install]').forEach(function (button) {
+                button.addEventListener('click', function () {
+                    button.disabled = true;
+                    fetch('/updates/install', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (answer) {
+                        if (answer.closing) { window.duesDeskToast('Updating. DuesDesk closes and opens again in about a minute.'); return; }
+                        button.disabled = false;
+                        window.duesDeskToast('Close DuesDesk to install the update.');
+                    }).catch(function () { button.disabled = false; });
+                });
             });
             var mac = /Mac|iPhone|iPad/.test(navigator.platform);
             document.querySelectorAll('[data-mod-key]').forEach(function (el) { el.textContent = mac ? '⌘' : 'Ctrl'; });

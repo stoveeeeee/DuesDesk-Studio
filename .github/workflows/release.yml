@@ -1,0 +1,85 @@
+name: Publish an update
+
+# Every push to main that changes the app becomes a new version, and installed copies pick it up by themselves.
+# To push without publishing one, put [skip ci] in the commit message.
+on:
+  push:
+    branches: [main]
+    paths:
+      - DuesDesK-main/**
+      - '!DuesDesK-main/README.md'
+      - '!DuesDesK-main/e2e/**'
+      - '!DuesDesK-main/src/test/**'
+  workflow_dispatch:        # adds a "Run workflow" button in the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:                # one at a time, so two quick pushes can't claim the same version
+  group: release
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: DuesDesK-main
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # This repository only allows actions it owns, so these steps use plain commands and tools the build machine already has.
+      - name: Get the code
+        working-directory: ${{ github.workspace }}
+        run: |
+          gh repo clone "$GITHUB_REPOSITORY" .
+          git checkout --quiet "$GITHUB_SHA"
+
+      - name: Run the tests
+        run: |
+          jdk="${JAVA_HOME_25_X64:-}"
+          if [ -z "$jdk" ]; then
+            sudo apt-get update -q && sudo apt-get install -y -q openjdk-25-jdk-headless
+            jdk=$(ls -d /usr/lib/jvm/java-25-openjdk-* | head -1)
+          fi
+          JAVA_HOME="$jdk" mvn -B -q test
+
+      # The installers go on a draft, which nobody sees and the app ignores, until all of them are there.
+      - name: Start the release
+        id: version
+        run: |
+          pom=$(sed -n '/<artifactId>dues-manager</,/<version>/s:.*<version>\(.*\)</version>.*:\1:p' pom.xml)
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name || true)
+          version=$(packaging/next-version.sh "$pom" "$(echo "$latest" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)")
+          echo "$latest -> $version"
+          # A draft left over from a build that failed.
+          gh release list --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' | grep -qx "v$version" && gh release delete "v$version" --yes
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "DuesDesk $version" --generate-notes
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: prepare
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      release_tag: v${{ needs.prepare.outputs.version }}
+      version: ${{ needs.prepare.outputs.version }}
+
+  mac:
+    needs: prepare
+    uses: ./.github/workflows/build-mac.yml
+    with:
+      release_tag: v${{ needs.prepare.outputs.version }}
+      version: ${{ needs.prepare.outputs.version }}
+
+  # A Mac build that fails doesn't hold up Windows: Macs without a new installer keep the version they have.
+  publish:
+    needs: [prepare, windows, mac]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v${{ needs.prepare.outputs.version }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

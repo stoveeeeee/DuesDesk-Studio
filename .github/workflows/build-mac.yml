@@ -6,6 +6,14 @@ on:
       release_tag:
         description: Existing release to attach the installers to (leave blank to skip)
         default: ''
+  workflow_call:            # release.yml builds every update through this
+    inputs:
+      release_tag:
+        type: string
+        default: ''
+      version:
+        type: string
+        default: ''
   push:
     tags: ['v*']            # also runs when you push a tag like v1.0.1
 
@@ -49,6 +57,13 @@ jobs:
           echo "$jdk/bin" >> "$GITHUB_PATH"
           "$jdk/bin/java" -version
 
+      # An update has to say its own version, or installed copies would keep offering it.
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          NEW_VERSION: ${{ inputs.version }}
+        run: mvn -B -q versions:set "-DnewVersion=$NEW_VERSION" -DgenerateBackupPoms=false
+
       # Building on a Mac makes Maven pull the macOS JavaFX natives
       - name: Build jar
         run: mvn -B -DskipTests clean package
@@ -85,9 +100,20 @@ jobs:
           ls -l installers
           shasum -a 256 installers/*
 
+      # Every installed copy depends on this build's updater to get the next one, so it has to work before it ships.
+      - name: Check that this version can update itself
+        run: |
+          jpackage --type dmg --name DuesDesk --app-version 99.0.0 \
+            --input dist --main-jar "dues-manager-$VERSION.jar" \
+            --main-class org.springframework.boot.loader.launch.JarLauncher \
+            --runtime-image "$JAVA_HOME" \
+            --dest next
+          mv next/DuesDesk-99.0.0.dmg "next/DuesDesk-99.0.0-${{ matrix.arch }}.dmg"
+          packaging/test-self-update.sh "$RUNNER_TEMP/dmg/DuesDesk.app" "next/DuesDesk-99.0.0-${{ matrix.arch }}.dmg"
+
       - name: Attach to release
-        if: github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/')
+        if: inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: gh release upload "$TAG" installers/*.dmg --clobber
