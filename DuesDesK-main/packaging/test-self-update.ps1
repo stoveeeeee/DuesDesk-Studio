@@ -7,9 +7,10 @@ $app = Join-Path $env:LOCALAPPDATA 'DuesDesk\DuesDesk.exe'
 $data = Join-Path $env:LOCALAPPDATA 'DuesDesk Data'
 if (-not (Test-Path $app)) { throw 'DuesDesk is not installed.' }
 
+# From the installed program's own files, so it only changes once they have really been replaced.
 function Get-InstalledVersion {
-    (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'DuesDesk' }).DisplayVersion -join ', '
+    $settings = Get-Content (Join-Path (Split-Path $app) 'app\DuesDesk.cfg') -Raw -ErrorAction SilentlyContinue
+    if ($settings -match 'jpackage\.app-version=([0-9.]+)') { $Matches[1] } else { '' }
 }
 function Test-Open { [bool](Get-Process DuesDesk -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }) }
 
@@ -22,6 +23,7 @@ $name = Split-Path $Update -Leaf
 $server = Start-Process "$env:JAVA_HOME\bin\jwebserver.exe" -ArgumentList '-b', '127.0.0.1', '-p', '8799', '-d', "`"$site`"" -PassThru -NoNewWindow
 
 $before = Get-InstalledVersion
+if (-not $before -or $before -eq '99.0.0') { throw "Expected an older installed version, found '$before'." }
 $env:DUESDESK_PORT = '8798'
 $env:DUESDESK_UPDATE_FEED = 'http://127.0.0.1:8799/latest.json'
 try {
