@@ -34,6 +34,7 @@ class FeatureTest {
                  {"id":"m2","name":"Grant Hayes","phoneNumber":"555","totalOwed":0,"pastDueBalance":0,"paidThisMonth":900,"status":"Paid in Full","lastTextedDate":"Never","muteReminders":false,
                   "paymentHistory":[{"date":"2026-10-01","amount":900,"description":"Dues","idempotencyKey":"k1"}]},
                  {"id":"m3","name":"Cole Henderson","phoneNumber":"555","totalOwed":600,"pastDueBalance":200,"paidThisMonth":250,"status":"Delinquent","lastTextedDate":"Never","muteReminders":false}],
+                 "flowEntries":[{"id":"f1","date":"2026-10-01","description":"Fees","counterparty":"","amount":-500,"source":"Manual entry","category":"National / headquarters fees","reconciliationStatus":"MANUAL"}],
                  "settings":{"ihqBillAmount":2000}}""".replace("2026-10-01", LocalDate.now().toString()));
         Store store = new Store();
         ReflectionTestUtils.setField(store, "DATA_FILE", file.toString());
@@ -49,7 +50,7 @@ class FeatureTest {
         assertTrue(summary.contains("Outstanding balance: $1,450.00 across 2 members"));
         assertTrue(summary.contains("Past due: $450.00 from 2 members"));
         assertTrue(summary.contains("Collection rate: 47.3%"));
-        assertTrue(summary.contains("IHQ bill: $1,300.00 of $2,000.00 paid (65.0%)"));
+        assertTrue(summary.contains("IHQ bill: $500.00 of $2,000.00 sent (25.0%)"));
         assertTrue(summary.indexOf("- Marcus Vance: $250.00") < summary.indexOf("- Cole Henderson: $200.00"));
     }
 

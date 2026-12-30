@@ -78,6 +78,7 @@ public class ActivityWebConfig implements WebMvcConfigurer {
         source("/toggle-mute/[^/]+", "Mute reminders");
         source("/attention/[^/]+/snooze", "Snooze attention");
         source("/ihq-bill", "IHQ bill");
+        source("/ihq/payments", "IHQ payment");
         source("/dashboard-stats", "Dashboard stats");
         source("/reminders/run", "Run reminder sequence");
         source("/settings/reminders/send", "Send reminders");

@@ -31,6 +31,8 @@ public class AppearanceModelAdvice {
             active = "numbers";
         } else if (path.startsWith("/numbers/flow")) {
             active = "flow";
+        } else if (path.startsWith("/ihq")) {
+            active = "ihq";
         } else if (path.equals("/upload-docs")) {
             active = "upload";
         } else if (path.equals("/calendar")) {

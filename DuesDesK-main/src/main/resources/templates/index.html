@@ -153,6 +153,12 @@
         .text-selection { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; padding:.55rem 1.1rem; background:var(--accent-soft); border-top:1px solid var(--accent-soft-border); border-bottom:1px solid var(--accent-soft-border); }
         .text-selection[hidden] { display:none; }
         @media print { .text-select, .text-selection { display:none !important; } }
+        /* The IHQ boxes open the IHQ page; the buttons in them stay on top of that link. */
+        .kpi-opens { position:relative; }
+        .kpi-opens .kpi-tools { position:relative; z-index:2; }
+        .kpi-opens:hover { border-color:var(--accent); }
+        .kpi-open { display:inline-block; margin-top:.35rem; font-size:12px; font-weight:600; color:var(--accent); text-decoration:none; }
+        .kpi-open:focus-visible::after { outline:3px solid var(--focus-ring); }
     </style>
 <th:block th:replace="~{fragments :: navStyles}"></th:block>
 <script th:replace="~{fragments :: themeInit}"></script>
@@ -192,7 +198,7 @@
     <!-- Executive KPI Row: boxes are fixed, the stat shown in each can be swapped -->
     <div class="kpi-bento kpi-bento-six mb-4">
         <div th:each="stat, iter : ${statBoxes}">
-            <div class="surface-card kpi-card h-100">
+            <div class="surface-card kpi-card h-100" th:classappend="${#strings.startsWith(stat.key, 'ihq')} ? 'kpi-opens'">
                 <div class="kpi-label">
                     <span class="d-inline-flex align-items-center gap-2 min-w-0">
                         <span class="kpi-icon" th:classappend="'tone-' + ${stat.tone}" aria-hidden="true">
@@ -200,7 +206,7 @@
                         </span>
                         <span class="kpi-name" th:text="${stat.name}" th:title="${stat.name}">Stat</span>
                     </span>
-                    <span class="d-inline-flex align-items-center gap-1">
+                    <span class="kpi-tools d-inline-flex align-items-center gap-1">
                         <button th:if="${stat.key == 'ihq' or stat.key == 'ihq-monthly'}" type="button" class="kpi-action"
                                 data-bs-toggle="modal" data-bs-target="#ihqBillModal" title="Set the IHQ semester bill and dates" aria-label="Set the IHQ semester bill and dates">
                             Edit
@@ -231,6 +237,7 @@
                          th:style="'width: ' + ${stat.progress} + '%;'"></div>
                 </div>
                 <div class="kpi-sub" th:text="${stat.sub}"></div>
+                <a th:if="${#strings.startsWith(stat.key, 'ihq')}" class="kpi-open stretched-link" href="/ihq">See IHQ payments <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
             </div>
         </div>
     </div>
@@ -279,43 +286,7 @@
         </div>
     </section>
 
-    <!-- IHQ Bill Modal -->
-    <div class="modal fade" id="ihqBillModal" tabindex="-1" aria-hidden="true" aria-labelledby="ihqBillTitle">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <form th:action="@{/ihq-bill}" method="post">
-                    <div class="modal-header">
-                        <div>
-                            <h2 class="modal-title fs-5" id="ihqBillTitle">IHQ Semester Bill</h2>
-                            <p class="section-subtitle mt-1">Dues payments are applied to this amount first.</p>
-                        </div>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="mb-3">
-                            <label class="form-label-fintech" for="ihqAmount">Total IHQ bill for the semester ($)</label>
-                            <input id="ihqAmount" type="number" min="0" step="0.01" name="amount" class="form-control tabular-nums"
-                                   th:value="${settings.ihqBillAmount}" required>
-                        </div>
-                        <div>
-                            <label class="form-label-fintech" for="ihqStart">Semester start date (optional)</label>
-                            <input id="ihqStart" type="date" name="startDate" class="form-control" th:value="${settings.ihqStartDate}">
-                            <div class="form-text">Only dues payments recorded on or after this date count. Leave blank to count every recorded payment.</div>
-                        </div>
-                        <div class="mt-3">
-                            <label class="form-label-fintech" for="ihqDue">Date the bill is due (optional)</label>
-                            <input id="ihqDue" type="date" name="dueDate" class="form-control" th:value="${settings.ihqDueDate}">
-                            <div class="form-text">Used to work out how much to set aside each month until then.</div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-fintech-outline" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-fintech-primary">Save</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
+    <th:block th:replace="~{ihq :: billModal('')}"></th:block>
 
     <!-- Main Workspace Grid -->
     <div class="row g-4">

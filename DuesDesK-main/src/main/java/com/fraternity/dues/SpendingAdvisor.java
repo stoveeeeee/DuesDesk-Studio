@@ -13,13 +13,23 @@ public final class SpendingAdvisor {
 
     public record IhqProgress(double bill, double paidOff, double remaining, double percent) {}
 
-    /** Dues payments dated on/after {@code startDate} (blank = all recorded) come off the IHQ bill first. */
-    public static IhqProgress ihqProgress(List<Member> members, double bill, String startDate) {
-        return ihqProgress(members, bill, startDate, 0);
+    /** Dues payments dated on/after {@code startDate} (blank = all recorded) are put toward the IHQ bill first. */
+    public static IhqProgress ihqCovered(List<Member> members, double bill, String startDate) {
+        return ihqCovered(members, bill, startDate, 0);
     }
 
-    /** {@code paidToHeadquarters} is what was really sent. The bill is covered by whichever is more. */
-    public static IhqProgress ihqProgress(List<Member> members, double bill, String startDate, double paidToHeadquarters) {
+    /** How much of the bill was really sent to headquarters. Dues that came in for it do not count until they are sent. */
+    public static IhqProgress ihqSent(double bill, double paidToHeadquarters) {
+        if (!(bill > 0)) return new IhqProgress(0, 0, 0, 0);
+        double sent = Money.cents(Math.min(bill, Math.max(0, paidToHeadquarters)));
+        return new IhqProgress(bill, sent, Money.cents(bill - sent), sent / bill * 100);
+    }
+
+    /**
+     * How much of the bill there is money for, sent or not, which is what the monthly set-aside goes by.
+     * {@code paidToHeadquarters} is what was really sent. The bill is covered by whichever is more.
+     */
+    public static IhqProgress ihqCovered(List<Member> members, double bill, String startDate, double paidToHeadquarters) {
         LocalDate start = null;
         try {
             if (startDate != null && !startDate.isBlank()) start = LocalDate.parse(startDate);

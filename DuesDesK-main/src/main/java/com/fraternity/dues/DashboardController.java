@@ -184,7 +184,7 @@ public class DashboardController {
         model.addAttribute("reminderDaysBeforeDue", store.getSettings().getReminderDaysBeforeDue());
         model.addAttribute("reminderDaysAfterDue", store.getSettings().getReminderDaysAfterDue());
 
-        SpendingAdvisor.IhqProgress ihqProgress = Finances.ihqProgress(store);
+        SpendingAdvisor.IhqProgress ihqProgress = Finances.ihqSent(store);
         model.addAttribute("ihq", ihqProgress);
         model.addAttribute("duesSummary", duesSummary(allMembers, ihqProgress, LocalDate.now()));
         model.addAttribute("monthlyInflow", monthlyInflow);
@@ -242,7 +242,7 @@ public class DashboardController {
                 .append("Collection rate: ").append(percent(Finances.collectionRate(members))).append('\n');
         if (ihq.bill() > 0) {
             text.append("IHQ bill: ").append(money(ihq.paidOff())).append(" of ").append(money(ihq.bill()))
-                    .append(" paid (").append(percent(ihq.percent())).append(")\n");
+                    .append(" sent (").append(percent(ihq.percent())).append(")\n");
         }
         text.append('\n').append(pastDue.isEmpty() ? "No past-due balances." : "Past-due members:");
         pastDue.forEach(member -> text.append("\n- ").append(member.getName()).append(": ").append(money(member.getPastDueBalance())));
@@ -357,29 +357,31 @@ public class DashboardController {
     public synchronized String updateIhqBill(@RequestParam double amount,
                                              @RequestParam(defaultValue = "") String startDate,
                                              @RequestParam(defaultValue = "") String dueDate,
+                                             @RequestParam(defaultValue = "") String from,
                                              RedirectAttributes redirect) {
+        String back = "ihq".equals(from) ? "redirect:/ihq" : "redirect:/";
         if (!Money.allowed(amount) || amount < 0) {
             redirect.addFlashAttribute("toast", "Enter an IHQ bill amount of zero or more.");
-            return "redirect:/";
+            return back;
         }
         if (!startDate.isBlank()) {
             try {
                 LocalDate.parse(startDate);
             } catch (DateTimeParseException e) {
                 redirect.addFlashAttribute("toast", "Choose a valid semester start date.");
-                return "redirect:/";
+                return back;
             }
         }
         if (!dueDate.isBlank()) {
             try {
                 if (!startDate.isBlank() && LocalDate.parse(dueDate).isBefore(LocalDate.parse(startDate))) {
                     redirect.addFlashAttribute("toast", "The IHQ due date must be on or after the semester start date.");
-                    return "redirect:/";
+                    return back;
                 }
                 LocalDate.parse(dueDate);
             } catch (DateTimeParseException e) {
                 redirect.addFlashAttribute("toast", "Choose a valid IHQ due date.");
-                return "redirect:/";
+                return back;
             }
         }
         synchronized (store) {
@@ -390,7 +392,7 @@ public class DashboardController {
             });
         }
         redirect.addFlashAttribute("toast", "IHQ semester bill updated.");
-        return "redirect:/";
+        return back;
     }
 
     /**
@@ -860,6 +862,13 @@ public class DashboardController {
         // Payment plans, read live from each member's plan: what is still expected, and what has been paid.
         Map<LocalDate, List<PaymentPlans.Entry>> planEntries = PaymentPlans.calendar(store.getMembers(), selectedMonth, LocalDate.now());
 
+        // The bill count on a day is recurring bills only, so the IHQ bill, which has its own marker, joins the lists after it.
+        Map<String, Integer> billCounts = new java.util.HashMap<>();
+        billsDue.forEach((day, due) -> billCounts.put(day, due.size()));
+        Map<LocalDate, List<IhqController.CalendarEvent>> ihqEvents = IhqController.calendar(store, selectedMonth, LocalDate.now());
+        Map<String, Object> ihqDue = IhqController.calendarDue(store, selectedMonth, LocalDate.now());
+        if (ihqDue != null) billsDue.computeIfAbsent(Finances.day(store.getSettings().getIhqDueDate()).toString(), day -> new ArrayList<>()).add(ihqDue);
+
         Map<LocalDate, List<CalendarPayment>> paymentsByDate = new LinkedHashMap<>();
         for (Member member : store.getMembersIncludingArchived()) { // history survives a semester rollover
             if (member.getPaymentHistory() == null) continue;
@@ -911,7 +920,8 @@ public class DashboardController {
             days.add(new CalendarDay(currentDate.toString(), in.size(),
                     in.stream().mapToDouble(item -> item.getPayment().getAmount()).sum(),
                     out.size(), -out.stream().mapToDouble(item -> item.getPayment().getAmount()).sum())
-                    .withBillCount(billsDue.getOrDefault(currentDate.toString(), List.of()).size())
+                    .withBillCount(billCounts.getOrDefault(currentDate.toString(), 0))
+                    .withIhq(ihqEvents.getOrDefault(currentDate, List.of()))
                     .withPlans(planEntries.getOrDefault(currentDate, List.of())));
         }
         while (days.size() % 7 != 0) days.add(new CalendarDay(null, 0, 0));
@@ -1046,7 +1056,7 @@ public class DashboardController {
         long paid = all.stream().filter(m -> "Paid in Full".equalsIgnoreCase(m.getStatus())).count();
         long plan = all.stream().filter(m -> "Payment Plan".equalsIgnoreCase(m.getStatus())).count();
         long late = all.stream().filter(m -> "Delinquent".equalsIgnoreCase(m.getStatus())).count();
-        SpendingAdvisor.IhqProgress ihq = Finances.ihqProgress(store);
+        SpendingAdvisor.IhqProgress ihq = Finances.ihqSent(store);
 
         List<DashStat> catalog = new ArrayList<>();
         String g = "Dues Overview";
@@ -1057,9 +1067,9 @@ public class DashboardController {
                 Math.max(0, Math.min(100, rate)), "bi-pie-chart", "slate"));
         catalog.add(new DashStat("ihq", g, "% Of IHQ Bill Paid",
                 ihq.bill() > 0 ? percent(ihq.percent()) : "—",
-                ihq.bill() > 0 ? money(ihq.paidOff()) + " of " + money(ihq.bill()) : "Set the semester bill to start tracking",
+                ihq.bill() > 0 ? money(ihq.paidOff()) + " of " + money(ihq.bill()) + " sent" : "Set the semester bill to start tracking",
                 ihq.bill() > 0 ? ihq.percent() : null, "bi-pencil", "blue"));
-        catalog.add(ihqSavingsStat(g, ihq, SpendingAdvisor.ihqSavings(ihq, settings.getIhqDueDate(), LocalDate.now())));
+        catalog.add(ihqSavingsStat(g, ihq, SpendingAdvisor.ihqSavings(Finances.ihqCovered(store), settings.getIhqDueDate(), LocalDate.now())));
         catalog.add(new DashStat("member-count", g, "Members on Roster", Long.toString(all.size()),
                 "Current roster size", null, "bi-people", "slate"));
         // Inactive and Alumni dues are tracked apart from active Members: for each, the collection rate (the same
@@ -1097,7 +1107,7 @@ public class DashboardController {
             value = "—";
             sub = "Set the semester bill and its due date";
         } else if (!Money.positive(savings.remaining())) {
-            sub = "Dues collected already cover the bill";
+            sub = Money.positive(ihq.remaining()) ? "Dues collected cover the bill. " + money(ihq.remaining()) + " still to send" : "The whole bill has been sent";
         } else if (savings.due() == null) {
             value = "—";
             sub = "Add the bill's due date to see an amount";
@@ -1196,6 +1206,10 @@ public class DashboardController {
         private int billCount;
         public int getBillCount() { return billCount; }
         public CalendarDay withBillCount(int billCount) { this.billCount = billCount; return this; }
+        /** IHQ payments sent on this day, and the IHQ bill when it is due then. */
+        private List<IhqController.CalendarEvent> ihq = List.of();
+        public List<IhqController.CalendarEvent> getIhq() { return ihq; }
+        public CalendarDay withIhq(List<IhqController.CalendarEvent> ihq) { this.ihq = ihq; return this; }
         /** Payment plan entries on this day. */
         private List<PaymentPlans.Entry> plans = List.of();
         public List<PaymentPlans.Entry> getPlans() { return plans; }

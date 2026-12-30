@@ -4220,10 +4220,11 @@
         <a href="/rent" th:attr="aria-current=${active == 'rent'} ? 'page' : null">Rent</a>
         <div class="dropdown" data-nav-dropdown>
             <a href="#" class="dropdown-toggle" role="button" aria-expanded="false"
-               th:attr="aria-current=${active == 'numbers' or active == 'flow' or active == 'chair' or active == 'finance' or active == 'activity'} ? 'page' : null">Finance</a>
+               th:attr="aria-current=${active == 'numbers' or active == 'flow' or active == 'ihq' or active == 'chair' or active == 'finance' or active == 'activity'} ? 'page' : null">Finance</a>
             <ul class="dropdown-menu">
                 <li><a class="dropdown-item" th:classappend="${active == 'numbers'} ? 'active'" href="/numbers">Financial Overview</a></li>
                 <li><a class="dropdown-item" th:classappend="${active == 'flow'} ? 'active'" href="/numbers/flow">Cash Flow</a></li>
+                <li><a class="dropdown-item" th:classappend="${active == 'ihq'} ? 'active'" href="/ihq">IHQ Payments</a></li>
                 <li><a class="dropdown-item" th:classappend="${active == 'chair'} ? 'active'" href="/chair-budgeting">Chair Budgets</a></li>
                 <li><a class="dropdown-item" th:classappend="${active == 'finance'} ? 'active'" href="/finance-tools">Reports &amp; Handoff</a></li>
                 <li><a class="dropdown-item" th:classappend="${active == 'activity'} ? 'active'" href="/activity">Activity Log &amp; Undo</a></li>

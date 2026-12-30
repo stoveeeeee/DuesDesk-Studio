@@ -49,6 +49,12 @@
         .status-pill.badge-plan-scheduled, .plan-event.badge-plan-scheduled { background:transparent; border-color:var(--border-strong); color:var(--text-muted); }
         .status-pill.badge-plan-paid, .plan-event.badge-plan-paid { background:#047857; color:#FFFFFF; }
         .status-pill.badge-plan-overdue, .plan-event.badge-plan-overdue { background:#B91C1C; color:#FFFFFF; }
+        /* IHQ payments and the day the IHQ bill is due; each opens the IHQ page */
+        .ihq-events { display:flex; flex-direction:column; gap:.2rem; margin-top:.35rem; }
+        .plan-event.badge-ihq-sent, .status-pill.badge-ihq-sent { background:#1D4ED8; color:#FFFFFF; }
+        .plan-event.badge-ihq-due, .status-pill.badge-ihq-due { background:transparent; border-color:var(--accent); color:var(--accent); }
+        .plan-event.badge-ihq-overdue { background:#B91C1C; color:#FFFFFF; }
+        a.plan-event { text-decoration:none; }
         .plan-event:hover { box-shadow:0 0 0 2px var(--focus-ring); }
         /* The card that opens from a payment plan entry */
         .plan-pop { position:fixed; z-index:1076; width:min(20rem, calc(100vw - 16px)); padding:1rem; background:var(--bg-elevated); border:1px solid var(--border-strong); box-shadow:var(--shadow-pop); }
@@ -281,6 +287,10 @@
                                 <i class="bi" th:classappend="${item.paid} ? 'bi-check-lg' : (${item.state == 'overdue'} ? 'bi-exclamation-lg' : 'bi-clock')" aria-hidden="true"></i><span class="who" th:text="${item.name}"></span></button>
                             <button type="button" class="plan-more" hidden></button>
                         </div>
+                        <div class="ihq-events flow-out not-plan" th:if="${!#lists.isEmpty(day.ihq)}">
+                            <a th:each="item : ${day.ihq}" href="/ihq" class="plan-event tabular-nums" th:classappend="'badge-ihq-' + ${item.state}" th:title="${item.title}"
+                               th:attr="aria-label=${item.title}"><i class="bi bi-building" aria-hidden="true"></i><span class="who" th:text="${item.text}"></span></a>
+                        </div>
                     </div>
                 </div>
                 <div class="calendar-legend mt-3">
@@ -288,6 +298,9 @@
                         <span class="status-pill badge-plan-paid"><i class="bi bi-check-lg" aria-hidden="true"></i>Paid</span>
                         <span class="status-pill badge-plan-scheduled"><i class="bi bi-clock" aria-hidden="true"></i>Scheduled</span>
                         <span class="status-pill badge-plan-overdue"><i class="bi bi-exclamation-lg" aria-hidden="true"></i>Overdue</span></span>
+                    <span class="d-inline-flex align-items-center gap-1 flow-out">IHQ:
+                        <span class="status-pill badge-ihq-sent"><i class="bi bi-building" aria-hidden="true"></i>Sent</span>
+                        <span class="status-pill badge-ihq-due"><i class="bi bi-building" aria-hidden="true"></i>Due</span></span>
                     <span><span class="bill-chip me-1"><i class="bi bi-receipt" aria-hidden="true"></i>1</span> bills due</span>
                     <span>Scheduled and overdue amounts are not in the collected total until they are paid.</span></div>
             </div>
@@ -335,7 +348,8 @@
                             <div class="row-title" th:text="${due.name}"></div>
                             <div class="small text-muted">
                                 <span th:text="${due.overdue} ? 'Bill overdue' : 'Bill due'"></span>
-                                <span class="mode-badge ms-1" th:classappend="${due.mode == 'AUTOMATIC'} ? 'auto' : 'manual'"
+                                <a href="/ihq" class="ms-1" th:if="${due.mode == 'IHQ'}">See IHQ payments</a>
+                                <span class="mode-badge ms-1" th:unless="${due.mode == 'IHQ'}" th:classappend="${due.mode == 'AUTOMATIC'} ? 'auto' : 'manual'"
                                       th:text="${due.mode == 'AUTOMATIC'} ? 'Automatic' : 'Manual'"></span>
                             </div>
                         </div>
@@ -1038,7 +1052,7 @@
                     var li = node('li');
                     var left = node('div', 'min-w-0');
                     left.appendChild(node('div', 'who', b.name));
-                    left.appendChild(node('div', 'what', (b.overdue ? 'Overdue' : 'Due') + ' · ' + (b.mode === 'AUTOMATIC' ? 'Paid automatically on the due date' : 'Pay it yourself, then mark it paid under Bill reminders')));
+                    left.appendChild(node('div', 'what', (b.overdue ? 'Overdue' : 'Due') + ' · ' + (b.mode === 'IHQ' ? 'Record it on the IHQ Payments page once it is sent' : b.mode === 'AUTOMATIC' ? 'Paid automatically on the due date' : 'Pay it yourself, then mark it paid under Bill reminders')));
                     li.appendChild(left);
                     li.appendChild(node('span', 'amt', money.format(b.amount)));
                     billUl.appendChild(li);

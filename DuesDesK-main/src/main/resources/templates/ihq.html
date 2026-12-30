@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IHQ Payments | DuesDesk</title>
+    <link href="/vendor/inter/inter.css" rel="stylesheet">
+    <link href="/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link href="/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        /* IHQ page: only what the shared design system does not already provide */
+        .ihq-bar { display:flex; height:14px; background:var(--bg-subtle); border:1px solid var(--border-subtle); overflow:hidden; }
+        .ihq-bar span { display:block; height:100%; }
+        .ihq-sent { background:var(--btn-primary-bg); }
+        .ihq-held { background:repeating-linear-gradient(135deg, var(--accent-soft-border) 0 5px, var(--accent-soft) 5px 10px); }
+        .ihq-key { display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:.75rem 1.25rem; margin-top:1rem; }
+        .ihq-key dt { display:flex; align-items:center; gap:.45rem; font-size:12.5px; font-weight:600; color:var(--text-secondary); }
+        .ihq-key dt i { width:.8rem; height:.8rem; border:1px solid var(--border-strong); }
+        .ihq-key dd { margin:.15rem 0 0; font-weight:700; color:var(--text-primary); font-variant-numeric:tabular-nums; }
+        .ihq-key dd small { display:block; font-weight:400; color:var(--text-muted); }
+        #ihqPayments td, #ihqSteps td { font-variant-numeric:tabular-nums; }
+    </style>
+<th:block th:replace="~{fragments :: navStyles}"></th:block>
+<script th:replace="~{fragments :: themeInit}"></script>
+</head>
+<body>
+<div th:replace="~{fragments :: appHeader('ihq')}"></div>
+<main class="container-xxl px-3 px-md-4 py-4 pb-5">
+    <div th:if="${toast}" data-auto-dismiss="6000" class="alert alert-success shadow-sm" role="status" th:text="${toast}"></div>
+    <div class="page-header">
+        <div>
+            <div class="page-eyebrow">Finance</div>
+            <h2 class="page-title">IHQ Payments</h2>
+            <p class="page-lede">What you have sent to International Headquarters, what the chapter still owes, and how to have the rest ready in time.</p>
+        </div>
+        <div class="page-actions">
+            <button type="button" class="btn btn-fintech-outline" data-bs-toggle="modal" data-bs-target="#ihqBillModal"><i class="bi bi-pencil" aria-hidden="true"></i><span>Edit Bill</span></button>
+            <button type="button" class="btn btn-fintech-primary" data-bs-toggle="modal" data-bs-target="#ihqPaymentModal"><i class="bi bi-send" aria-hidden="true"></i><span>Record Payment</span></button>
+        </div>
+    </div>
+
+    <section class="surface-card p-4 mb-4" th:unless="${ihq.bill > 0}" id="ihqEmpty">
+        <h3 class="section-title">No bill set for this semester</h3>
+        <p class="section-subtitle mb-3">Enter what headquarters is charging and when it is due. Payments you record are then taken off it.</p>
+        <button type="button" class="btn btn-fintech-primary btn-sm" data-bs-toggle="modal" data-bs-target="#ihqBillModal">Set the Bill</button>
+    </section>
+
+    <th:block th:if="${ihq.bill > 0}">
+    <div class="kpi-bento mb-4">
+        <div><div class="surface-card kpi-card h-100">
+            <div class="kpi-label"><span>Semester bill</span></div>
+            <div class="kpi-value tabular-nums" id="ihqBill" th:text="'$' + ${#numbers.formatDecimal(ihq.bill, 1, 'COMMA', 2, 'POINT')}"></div>
+            <div class="kpi-sub" th:text="${settings.ihqStartDate == null or settings.ihqStartDate.isBlank()} ? 'Counts every payment on record' : 'Counts payments since ' + ${settings.ihqStartDate}"></div>
+        </div></div>
+        <div><div class="surface-card kpi-card h-100">
+            <div class="kpi-label"><span>Sent to IHQ</span></div>
+            <div class="kpi-value tabular-nums" id="ihqSentTotal" th:text="'$' + ${#numbers.formatDecimal(ihq.sent, 1, 'COMMA', 2, 'POINT')}"></div>
+            <div class="kpi-sub tabular-nums" th:text="${#numbers.formatDecimal(ihq.percent, 1, 1, 'POINT')} + '% of the bill'"></div>
+        </div></div>
+        <div><div class="surface-card kpi-card h-100">
+            <div class="kpi-label"><span>Still owed</span></div>
+            <div class="kpi-value tabular-nums" id="ihqOwed" th:text="'$' + ${#numbers.formatDecimal(ihq.owed, 1, 'COMMA', 2, 'POINT')}"></div>
+            <div class="kpi-sub tabular-nums" th:text="${ihq.overpaid > 0} ? '$' + ${#numbers.formatDecimal(ihq.overpaid, 1, 'COMMA', 2, 'POINT')} + ' more than the bill was sent' : (${ihq.owed > 0} ? 'Goes down when you record a payment' : 'Paid in full')"></div>
+        </div></div>
+        <div><div class="surface-card kpi-card h-100">
+            <div class="kpi-label"><span>Due</span></div>
+            <div class="kpi-value tabular-nums" th:classappend="${ihq.due != null and ihq.owed > 0 and #strings.toString(ihq.due) < today} ? 'text-danger'" th:text="${ihq.due == null} ? '—' : ${ihq.dueText}"></div>
+            <div class="kpi-sub" th:text="${ihq.due == null} ? 'Add a due date to get a monthly plan' : (${ihq.owed <= 0} ? 'Nothing left to send' : (${#strings.toString(ihq.due) < today} ? 'Past due' : 'Marked on the calendar'))"></div>
+        </div></div>
+    </div>
+
+    <section class="surface-card p-4 mb-4" aria-labelledby="ihqMoneyTitle">
+        <h3 class="section-title" id="ihqMoneyTitle">Where the money stands</h3>
+        <p class="section-subtitle mb-3">Dues go toward this bill first, but it only counts as paid once you send it.</p>
+        <div class="ihq-bar" role="img" th:attr="aria-label=${#numbers.formatDecimal(ihq.percent, 1, 1, 'POINT')} + '% sent, ' + ${#numbers.formatDecimal(ihq.heldPercent, 1, 1, 'POINT')} + '% collected and not sent yet'">
+            <span class="ihq-sent" th:style="'width:' + ${ihq.percent} + '%'"></span><span class="ihq-held" th:style="'width:' + ${ihq.heldPercent} + '%'"></span>
+        </div>
+        <dl class="ihq-key mb-0">
+            <div><dt><i class="ihq-sent" aria-hidden="true"></i>Sent</dt><dd th:text="'$' + ${#numbers.formatDecimal(ihq.bill - ihq.owed, 1, 'COMMA', 2, 'POINT')}"></dd></div>
+            <div><dt><i class="ihq-held" aria-hidden="true"></i>Collected, not sent yet</dt><dd id="ihqHeld"><span th:text="'$' + ${#numbers.formatDecimal(ihq.held, 1, 'COMMA', 2, 'POINT')}"></span><small>Dues that came in for this bill</small></dd></div>
+            <div><dt><i aria-hidden="true"></i>Still to collect</dt><dd th:text="'$' + ${#numbers.formatDecimal(ihq.toCollect, 1, 'COMMA', 2, 'POINT')}"></dd></div>
+            <div><dt>Cash on hand</dt><dd><span th:text="(${ihq.cash < 0} ? '-' : '') + '$' + ${#numbers.formatDecimal((ihq.cash < 0 ? -ihq.cash : ihq.cash), 1, 'COMMA', 2, 'POINT')}"></span>
+                <small th:if="${ihq.owed > 0}" th:classappend="${ihq.cashAfter < 0} ? 'text-danger'" th:text="${ihq.cashAfter < 0} ? '$' + ${#numbers.formatDecimal(-ihq.cashAfter, 1, 'COMMA', 2, 'POINT')} + ' short of what is still owed' : 'Enough to send the rest, with ' + '$' + ${#numbers.formatDecimal(ihq.cashAfter, 1, 'COMMA', 2, 'POINT')} + ' left'"></small></dd></div>
+        </dl>
+    </section>
+    </th:block>
+
+    <div class="row g-4">
+        <section class="col-12" th:classappend="${ihq.bill > 0} ? 'col-lg-7'" aria-labelledby="ihqPaymentsTitle">
+            <div class="surface-card h-100">
+                <div class="card-head"><div>
+                    <h3 class="section-title" id="ihqPaymentsTitle">Payments sent</h3>
+                    <p class="section-subtitle">Anything recorded under National / headquarters fees, and imported payments that mention IHQ or headquarters.</p>
+                </div></div>
+                <p class="card-body-pad text-muted small mb-0" th:if="${#lists.isEmpty(ihq.payments)}">Nothing sent for this bill yet.</p>
+                <div class="table-responsive" th:unless="${#lists.isEmpty(ihq.payments)}">
+                    <table class="table table-fintech mb-0" id="ihqPayments">
+                        <thead><tr><th scope="col">Date</th><th scope="col">Payment</th><th scope="col" class="text-end">Sent</th><th scope="col" class="text-end" th:if="${ihq.bill > 0}">Still owed after</th></tr></thead>
+                        <tbody><tr th:each="p : ${ihq.payments}">
+                            <td class="text-nowrap"><a th:if="${p.date != null}" th:href="@{/calendar(month=${#strings.substring(p.date, 0, 7)},date=${p.date})}" title="Show on the calendar" th:text="${p.date}"></a><span th:if="${p.date == null}">No date</span></td>
+                            <td><span th:text="${p.description}"></span><span class="d-block small text-muted" th:if="${!#strings.isEmpty(p.payee)}" th:text="${p.payee}"></span></td>
+                            <td class="text-end" th:text="'$' + ${#numbers.formatDecimal(p.amount, 1, 'COMMA', 2, 'POINT')}"></td>
+                            <td class="text-end" th:if="${ihq.bill > 0}" th:text="'$' + ${#numbers.formatDecimal(p.leftAfter, 1, 'COMMA', 2, 'POINT')}"></td>
+                        </tr></tbody>
+                    </table>
+                </div>
+                <details class="card-body-pad" th:unless="${#lists.isEmpty(ihq.earlier)}">
+                    <summary class="small fw-semibold" th:text="${#lists.size(ihq.earlier)} + (${#lists.size(ihq.earlier) == 1} ? ' payment' : ' payments') + ' from before this semester'"></summary>
+                    <ul class="list-unstyled small tabular-nums mt-2 mb-0"><li class="d-flex justify-content-between gap-3 py-1" th:each="p : ${ihq.earlier}">
+                        <span><span class="text-muted" th:text="${p.date != null ? p.date : 'No date'}"></span> <span th:text="${p.description}"></span></span><span th:text="'$' + ${#numbers.formatDecimal(p.amount, 1, 'COMMA', 2, 'POINT')}"></span></li></ul>
+                </details>
+                <p class="card-body-pad small text-muted mb-0">Recorded one by mistake? Undo it in the <a href="/activity">Activity Log</a>.</p>
+            </div>
+        </section>
+        <section class="col-12 col-lg-5" th:if="${ihq.bill > 0}" aria-labelledby="ihqPlanTitle">
+            <div class="surface-card h-100">
+                <div class="card-head"><div>
+                    <h3 class="section-title" id="ihqPlanTitle">Budget for the rest</h3>
+                    <p class="section-subtitle" th:if="${!#lists.isEmpty(ihq.steps)}" th:text="'Put aside ' + '$' + ${#numbers.formatDecimal(ihq.savings.monthly, 1, 'COMMA', 2, 'POINT')} + ' a month to have the full bill by ' + ${ihq.dueText} + '.'"></p>
+                    <p class="section-subtitle" th:if="${#lists.isEmpty(ihq.steps)}" th:text="${ihq.owed <= 0} ? 'The bill is paid in full.' : (${ihq.toCollect <= 0} ? 'Dues collected already cover the bill. Send the rest when you are ready.' : (${ihq.due == null} ? 'Add the due date to split the rest into monthly amounts.' : 'The due date has passed with ' + '$' + ${#numbers.formatDecimal(ihq.toCollect, 1, 'COMMA', 2, 'POINT')} + ' still to collect.'))"></p>
+                </div></div>
+                <div class="table-responsive" th:unless="${#lists.isEmpty(ihq.steps)}">
+                    <table class="table table-fintech mb-0" id="ihqSteps">
+                        <thead><tr><th scope="col">By</th><th scope="col" class="text-end">Set aside</th><th scope="col" class="text-end">Bill covered</th></tr></thead>
+                        <tbody><tr th:each="s : ${ihq.steps}"><td class="text-nowrap" th:text="${s.by}"></td><td class="text-end" th:text="'$' + ${#numbers.formatDecimal(s.amount, 1, 'COMMA', 2, 'POINT')}"></td><td class="text-end" th:text="'$' + ${#numbers.formatDecimal(s.ready, 1, 'COMMA', 2, 'POINT')}"></td></tr></tbody>
+                    </table>
+                </div>
+                <div class="card-body-pad" th:unless="${#lists.isEmpty(ihq.scheduled)}">
+                    <h4 class="section-title fs-6">Scheduled as recurring bills</h4>
+                    <ul class="list-unstyled small tabular-nums mb-2"><li class="d-flex justify-content-between gap-3 py-1" th:each="b : ${ihq.scheduled}"><span th:text="${b.name} + ', ' + ${b.due}"></span><span th:text="'$' + ${#numbers.formatDecimal(b.amount, 1, 'COMMA', 2, 'POINT')}"></span></li></ul>
+                    <p class="small text-muted mb-0">Mark these paid on the <a href="/calendar">Calendar</a>, not here, so they are only recorded once.</p>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <div class="modal fade" id="ihqPaymentModal" tabindex="-1" aria-hidden="true" aria-labelledby="ihqPaymentTitle">
+        <div class="modal-dialog"><div class="modal-content">
+            <form th:action="@{/ihq/payments}" method="post" data-duplicate-guard>
+                <input type="hidden" name="idempotencyKey" th:value="${requestId}">
+                <div class="modal-header">
+                    <div><h2 class="modal-title fs-5" id="ihqPaymentTitle">Record an IHQ Payment</h2>
+                        <p class="section-subtitle mt-1">It comes off cash on hand and off what you still owe, and shows on the calendar.</p></div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-6"><label class="form-label-fintech" for="ihqPayAmount">Amount sent ($)</label>
+                            <input id="ihqPayAmount" name="amount" type="number" min="0.01" step="0.01" class="form-control tabular-nums" placeholder="0.00" required></div>
+                        <div class="col-6"><label class="form-label-fintech" for="ihqPayDate">Date sent</label>
+                            <input id="ihqPayDate" name="date" type="date" class="form-control" th:value="${today}" th:attr="max=${today}" required></div>
+                        <div class="col-12"><label class="form-label-fintech" for="ihqPayNote">Description (optional)</label>
+                            <input id="ihqPayNote" name="description" maxlength="200" class="form-control" placeholder="e.g. Fall per-capita fees"></div>
+                    </div>
+                    <p class="form-text mb-0 mt-3">Skip this if the payment already came in with a bank or Venmo import, or it will count twice.</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-fintech-outline" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-fintech-primary">Save Payment</button>
+                </div>
+            </form>
+        </div></div>
+    </div>
+    <!-- Also used by the Dues page. from: "ihq" to come back here, or "" for Dues -->
+    <th:block th:replace="~{:: billModal('ihq')}"></th:block>
+</main>
+<script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+<script th:replace="~{fragments :: themeScript}"></script>
+</body>
+<th:block th:remove="all">
+    <div class="modal fade" id="ihqBillModal" th:fragment="billModal(from)" tabindex="-1" aria-hidden="true" aria-labelledby="ihqBillTitle">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <form th:action="@{/ihq-bill}" method="post">
+                    <input type="hidden" name="from" th:value="${from}">
+                    <div class="modal-header">
+                        <div>
+                            <h2 class="modal-title fs-5" id="ihqBillTitle">IHQ Semester Bill</h2>
+                            <p class="section-subtitle mt-1">What the chapter owes headquarters this semester.</p>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label class="form-label-fintech" for="ihqAmount">Total IHQ bill for the semester ($)</label>
+                            <input id="ihqAmount" type="number" min="0" step="0.01" name="amount" class="form-control tabular-nums"
+                                   th:value="${settings.ihqBillAmount}" required>
+                        </div>
+                        <div>
+                            <label class="form-label-fintech" for="ihqStart">Semester start date (optional)</label>
+                            <input id="ihqStart" type="date" name="startDate" class="form-control" th:value="${settings.ihqStartDate}">
+                            <div class="form-text">Only IHQ payments and dues from this date on count toward this bill. Leave blank to count everything on record.</div>
+                        </div>
+                        <div class="mt-3">
+                            <label class="form-label-fintech" for="ihqDue">Date the bill is due (optional)</label>
+                            <input id="ihqDue" type="date" name="dueDate" class="form-control" th:value="${settings.ihqDueDate}">
+                            <div class="form-text">Shown on the calendar, and used to work out how much to set aside each month.</div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-fintech-outline" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-fintech-primary">Save</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</th:block>
+</html>

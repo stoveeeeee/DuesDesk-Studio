@@ -72,10 +72,15 @@ public final class Finances {
         return Money.cents(store.getMembersIncludingArchived().stream().mapToDouble(Member::getPaidUnlisted).sum());
     }
 
-    /** Progress on the IHQ bill, from everyone's dues and from what was actually sent to headquarters. */
-    public static SpendingAdvisor.IhqProgress ihqProgress(Store store) {
+    /** How much of the IHQ bill was actually sent to headquarters. */
+    public static SpendingAdvisor.IhqProgress ihqSent(Store store) {
+        return SpendingAdvisor.ihqSent(store.getSettings().getIhqBillAmount(), paidToHeadquarters(store));
+    }
+
+    /** How much of the IHQ bill there is money for: dues collected toward it, or what was already sent if that is more. */
+    public static SpendingAdvisor.IhqProgress ihqCovered(Store store) {
         AppSettings settings = store.getSettings();
-        return SpendingAdvisor.ihqProgress(store.getMembersIncludingArchived(), settings.getIhqBillAmount(),
+        return SpendingAdvisor.ihqCovered(store.getMembersIncludingArchived(), settings.getIhqBillAmount(),
                 settings.getIhqStartDate(), paidToHeadquarters(store));
     }
 
@@ -85,12 +90,20 @@ public final class Finances {
         return (entry.getDescription() + " " + entry.getCounterparty()).toLowerCase(java.util.Locale.ROOT).matches(".*(\\bihq\\b|headquarters).*");
     }
 
-    /** Money sent to headquarters since the IHQ start date, from Cash Flow's "National / headquarters fees". */
+    /** Every payment to headquarters on record, from Cash Flow's "National / headquarters fees". Amounts are negative. */
+    public static List<FlowEntry> headquartersPayments(Store store) {
+        return store.getFlowEntries().stream().filter(entry -> entry.getAmount() < 0 && countsAsCash(entry) && toHeadquarters(entry)).toList();
+    }
+
+    /** True for an entry dated on or after {@code start}, or for any entry when there is no start date. */
+    static boolean since(FlowEntry entry, LocalDate start) {
+        return start == null || day(entry.getDate()) != null && !day(entry.getDate()).isBefore(start);
+    }
+
+    /** Money sent to headquarters since the IHQ start date. */
     public static double paidToHeadquarters(Store store) {
         LocalDate start = day(store.getSettings().getIhqStartDate());
-        return Money.cents(-store.getFlowEntries().stream()
-                .filter(entry -> entry.getAmount() < 0 && countsAsCash(entry) && toHeadquarters(entry))
-                .filter(entry -> start == null || day(entry.getDate()) != null && !day(entry.getDate()).isBefore(start))
+        return Money.cents(-headquartersPayments(store).stream().filter(entry -> since(entry, start))
                 .mapToDouble(FlowEntry::getAmount).sum());
     }
 

@@ -43,9 +43,9 @@ class NavigationTemplateTest {
                 primaryLinks.stream().map(NavLink::label).toList());
         assertEquals(List.of("/", "/charges", "/rent", "#", "/calendar", "/presales", "/upload-docs", "/settings"),
                 primaryLinks.stream().map(NavLink::href).toList());
-        assertEquals(List.of("Financial Overview", "Cash Flow", "Chair Budgets", "Reports & Handoff", "Activity Log & Undo"),
+        assertEquals(List.of("Financial Overview", "Cash Flow", "IHQ Payments", "Chair Budgets", "Reports & Handoff", "Activity Log & Undo"),
                 financeLinks.stream().map(NavLink::label).toList());
-        assertEquals(List.of("/numbers", "/numbers/flow", "/chair-budgeting", "/finance-tools", "/activity"),
+        assertEquals(List.of("/numbers", "/numbers/flow", "/ihq", "/chair-budgeting", "/finance-tools", "/activity"),
                 financeLinks.stream().map(NavLink::href).toList());
     }
 
@@ -62,7 +62,7 @@ class NavigationTemplateTest {
                 "presales", "Events",
                 "upload", "Import & Export",
                 "settings", "Settings");
-        Set<String> financeItems = Set.of("Financial Overview", "Cash Flow", "Chair Budgets", "Reports & Handoff");
+        Set<String> financeItems = Set.of("Financial Overview", "Cash Flow", "IHQ Payments", "Chair Budgets", "Reports & Handoff");
 
         destinations.forEach((active, label) -> {
             String html = renderNavigation(active);

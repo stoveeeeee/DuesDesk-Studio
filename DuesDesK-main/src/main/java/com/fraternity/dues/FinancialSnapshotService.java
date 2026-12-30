@@ -99,7 +99,7 @@ public class FinancialSnapshotService {
             double listed = Money.cents(toIhq.stream().mapToDouble(Finances.Bill::amount).sum());
             double owedToIhq = Money.cents(page.ihqReserved() + listed);
             otherBills = Money.cents(page.scheduledFees() - listed);
-            SpendingAdvisor.IhqProgress progress = Finances.ihqProgress(store);
+            SpendingAdvisor.IhqProgress progress = Finances.ihqCovered(store);
             LocalDate due = Finances.day(store.getSettings().getIhqDueDate());
             if (due == null && !toIhq.isEmpty()) due = toIhq.getFirst().due();
             LocalDate ihqDue = due;
